@@ -676,3 +676,57 @@ HotkeyVk=81           ; 'Q'
 - PR #1 CI（MSVC 编译 + 产物资源验证 + 冒烟测试）：**success**，一次编译通过
 - 冒烟测试新增 9 项断言：注册/注销、`MOD_NOREPEAT`、拒绝无修饰键、
   读取实时修饰键状态、失败回滚、配置持久化、gui.c 中无硬编码注册、窗口创建时按配置注册
+
+---
+
+## 18. 1.4.1 热键提示不跟随配置 / 热键改切换（2026-12-04）
+
+### 18.1 问题一：提示文案写死旧组合
+
+`IDS_MSG_MINIMIZED` 在字符串表里把 `Ctrl+Alt+Q` 当成普通文本写死：
+
+```
+程序已最小化到托盘后台运行。... 或按 Ctrl+Alt+Q 唤出主窗口。
+```
+
+用户把热键改成 `Ctrl+Alt+C` 后，提示仍显示 `Ctrl+Alt+Q`。本质是**把可变数据写进了静态资源**。
+
+修复：拆成两条资源 ——
+
+| 资源 | 用途 |
+|---|---|
+| `IDS_FMT_MSG_MINIMIZED_HOTKEY` | 含 `%ls`，运行时由 `FormatHotkey` 按当前配置填充 |
+| `IDS_MSG_MINIMIZED_NO_HOTKEY` | 热键被关闭时使用，完全不提快捷键 |
+
+判断条件 `enable_hotkey && hotkey_registered` 兼顾“用户关了热键”和“热键注册失败被占用”两种情况，
+避免提示一个实际按了没反应的组合。
+
+### 18.2 问题二：热键只呼出不隐藏
+
+原实现：
+
+```c
+ShowWindow(hWnd, SW_SHOW);
+ShowWindow(hWnd, SW_RESTORE);
+SetForegroundWindow(hWnd);
+```
+
+窗口已可见时按下热键没有任何变化。改为切换语义：
+
+```c
+if (IsWindowVisible(hWnd) && !IsIconic(hWnd)) {
+    ShowWindow(hWnd, SW_HIDE);
+} else {
+    ShowWindow(hWnd, SW_SHOW);
+    ShowWindow(hWnd, SW_RESTORE);
+    SetForegroundWindow(hWnd);
+}
+```
+
+用 `IsIconic` 区分“最小化”与“正常显示”：最小化时按下应恢复并置前，而不是隐藏。
+界面标签与帮助文本同步改为「显示/隐藏热键」。
+
+### 18.3 验证
+
+- 冒烟测试新增 2 项断言：切换分支存在、最小化提示必须引用 `FormatHotkey` 动态渲染
+- PR #1 CI：**success**
