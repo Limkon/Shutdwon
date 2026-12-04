@@ -112,6 +112,7 @@ jobs:
         } else {
           "selftest-report.txt missing" | Out-File diag/selftest-report.MISSING.txt
         }
+        if (Test-Path build.log) { Copy-Item build.log diag/ -Force }
         git config user.name "ci-diagnostics"
         git config user.email "ci@invalid"
         git checkout -b ci-diagnostics 2>$null

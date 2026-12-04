@@ -10,6 +10,7 @@ static int s_pass = 0;
 static int s_fail = 0;
 
 static void Report(const char* fmt, ...);
+static void ConsoleWrite(const char* text);
 
 static void Check(BOOL cond, const char* name) {
     if (cond) {
