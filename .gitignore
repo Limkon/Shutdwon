@@ -28,3 +28,7 @@ Thumbs.db
 *.cer
 *.pvk
 build.log
+
+# Python
+__pycache__/
+*.pyc

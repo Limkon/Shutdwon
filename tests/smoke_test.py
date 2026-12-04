@@ -159,6 +159,17 @@ def main():
     ok &= check("OnShutdownCountdownElapsed" in ops, "countdown end handled locally for logoff/sleep")
     ok &= check("SetSuspendState" in ops and "ExitWindowsEx" in ops, "logoff/sleep actions implemented")
 
+    # --- SaveConfig 正确性（v1.2.2 回归）---
+    cfg = sources["src/config.c"]
+    ok &= check("WritePrivateProfileStringW(NULL, NULL, NULL" not in cfg,
+                "SaveConfig does not treat the cache-flush overload as failure")
+    ok &= check("fwprintf" in cfg and "ccs=UTF-16LE" in cfg, "config written as UTF-16LE text directly")
+    ok &= check("fflush" in cfg and "fclose" in cfg, "SaveConfig checks fflush/fclose errors")
+    ok &= check("MOVEFILE_REPLACE_EXISTING" in cfg, "config replaced atomically")
+    ok &= check("SetLastError(ERROR_SUCCESS)" in cfg and "SetLastError(ERROR_" in cfg,
+                "SaveConfig reports a real error code")
+    ok &= check("RememberConfigTimestamp" in cfg, "timestamp refreshed after save (no reload loop)")
+
     # --- 资源编码（防止中文资源表变成乱码）---
     rc_raw = open(os.path.join(ROOT, "resources", "resource.rc"), "rb").read()
     ok &= check(rc_raw.startswith(b"\xef\xbb\xbf"),

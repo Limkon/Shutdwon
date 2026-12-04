@@ -654,6 +654,7 @@ LRESULT CALLBACK MainWindowProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
 
                     if (!SaveConfig(g_app.config_file_path)) {
                         DWORD err = GetLastError();
+                        LogError(L"save config failed, err=%lu", err);
                         WCHAR fmt[256], msg[512], title[128];
                         LoadAppString(IDS_FMT_SAVE_FAIL, fmt, ARRAYSIZE(fmt));
                         LoadAppString(IDS_TITLE_SAVE_FAIL, title, ARRAYSIZE(title));
@@ -661,7 +662,9 @@ LRESULT CALLBACK MainWindowProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
                         MessageBoxW(hWnd, msg, title, MB_OK | MB_ICONERROR | MB_TOPMOST);
                         break;
                     }
+                    LogInfo(L"config saved");
                     if (!SetAutorun(g_app.config.enable_autorun)) {
+                        LogWarn(L"SetAutorun failed, err=%lu", GetLastError());
                         ShowResMessage(hWnd, IDS_MSG_AUTORUN_FAIL, IDS_TITLE_WARNING, MB_OK | MB_ICONWARNING | MB_TOPMOST);
                     }
 

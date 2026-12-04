@@ -15,20 +15,6 @@ static BOOL GetPrivateProfileBoolW(LPCWSTR lpAppName, LPCWSTR lpKeyName, BOOL fD
     return fDefault;
 }
 
-static BOOL WritePrivateProfileBoolW(LPCWSTR lpAppName, LPCWSTR lpKeyName, BOOL fValue, LPCWSTR lpFileName) {
-    return WritePrivateProfileStringW(lpAppName, lpKeyName, fValue ? L"true" : L"false", lpFileName);
-}
-
-static BOOL WritePrivateProfileIntW(LPCWSTR lpAppName, LPCWSTR lpKeyName, int iValue, LPCWSTR lpFileName) {
-    WCHAR szValue[16];
-    swprintf_s(szValue, ARRAYSIZE(szValue), L"%d", iValue);
-    return WritePrivateProfileStringW(lpAppName, lpKeyName, szValue, lpFileName);
-}
-
-static BOOL WritePrivateProfileStrW(LPCWSTR lpAppName, LPCWSTR lpKeyName, LPCWSTR lpValue, LPCWSTR lpFileName) {
-    return WritePrivateProfileStringW(lpAppName, lpKeyName, lpValue, lpFileName);
-}
-
 static void ReadPrivateProfileStrW(LPCWSTR lpAppName, LPCWSTR lpKeyName, LPCWSTR lpDefault,
                                    LPWSTR lpOut, DWORD cchOut, LPCWSTR lpFileName) {
     GetPrivateProfileStringW(lpAppName, lpKeyName, lpDefault, lpOut, cchOut, lpFileName);
@@ -163,42 +149,81 @@ BOOL LoadConfig(const WCHAR* configPath) {
 }
 
 BOOL SaveConfig(const WCHAR* configPath) {
-    // 原子写入：先写临时文件，成功后再替换，避免崩溃留半截文件
     WCHAR tmpPath[MAX_PATH];
-    BOOL ok = TRUE;
+    BOOL ok = FALSE;
+    FILE* f = NULL;
 
+    // 每次进入先清空错误码，避免把上一次调用的残留值当成本次失败原因
+    SetLastError(ERROR_SUCCESS);
     ClampConfig();
 
     if (swprintf_s(tmpPath, ARRAYSIZE(tmpPath), L"%ls.tmp", configPath) < 0) {
+        SetLastError(ERROR_BUFFER_OVERFLOW);
         return FALSE;
     }
-    // 若目标文件存在，先复制为临时文件的基底，保证未改动的键不丢失
-    CopyFileW(configPath, tmpPath, FALSE);
 
-    ok = ok && WritePrivateProfileBoolW(CONFIG_SECTION_NAME, L"EnableAutorun", g_app.config.enable_autorun, tmpPath);
-    ok = ok && WritePrivateProfileBoolW(CONFIG_SECTION_NAME, L"EnableTimedShutdown", g_app.config.enable_timed_shutdown, tmpPath);
-    ok = ok && WritePrivateProfileIntW(CONFIG_SECTION_NAME, L"ShutdownHour", g_app.config.shutdown_hour, tmpPath);
-    ok = ok && WritePrivateProfileIntW(CONFIG_SECTION_NAME, L"ShutdownMinute", g_app.config.shutdown_minute, tmpPath);
-    ok = ok && WritePrivateProfileBoolW(CONFIG_SECTION_NAME, L"EnableIdleShutdown", g_app.config.enable_idle_shutdown, tmpPath);
-    ok = ok && WritePrivateProfileIntW(CONFIG_SECTION_NAME, L"IdleMinutes", g_app.config.idle_minutes, tmpPath);
-    ok = ok && WritePrivateProfileIntW(CONFIG_SECTION_NAME, L"CountdownSeconds", g_app.config.countdown_seconds, tmpPath);
-    ok = ok && WritePrivateProfileBoolW(CONFIG_SECTION_NAME, L"HideMainWindow", g_app.config.hide_main_window, tmpPath);
-    ok = ok && WritePrivateProfileBoolW(CONFIG_SECTION_NAME, L"ShowTrayIcon", g_app.config.show_tray_icon, tmpPath);
-    ok = ok && WritePrivateProfileIntW(CONFIG_SECTION_NAME, L"Action", g_app.config.action, tmpPath);
-    ok = ok && WritePrivateProfileBoolW(CONFIG_SECTION_NAME, L"GuardSkipFullscreen", g_app.config.guard_skip_fullscreen, tmpPath);
-    ok = ok && WritePrivateProfileBoolW(CONFIG_SECTION_NAME, L"GuardSkipOnBattery", g_app.config.guard_skip_on_battery, tmpPath);
-    ok = ok && WritePrivateProfileBoolW(CONFIG_SECTION_NAME, L"GuardSkipProcess", g_app.config.guard_skip_process, tmpPath);
-    ok = ok && WritePrivateProfileStrW(CONFIG_SECTION_NAME, L"GuardProcessList", g_app.config.guard_process_list, tmpPath);
+    // 直接生成完整配置文件后原子替换。
+    // 不使用 WritePrivateProfileStringW 写回：该 API 有内存缓存，
+    // 且“刷新缓存”的重载（前三个参数为 NULL）在成功时同样返回 0，
+    // 把它当作失败判断会导致保存永远“失败”。
+    if (_wfopen_s(&f, tmpPath, L"w, ccs=UTF-16LE") != 0 || !f) {
+        if (GetLastError() == ERROR_SUCCESS) SetLastError(ERROR_OPEN_FAILED);
+        return FALSE;
+    }
 
-    if (!ok || WritePrivateProfileStringW(NULL, NULL, NULL, tmpPath) == 0) {
+    ok = (fwprintf(f, L"[%ls]\r\n", CONFIG_SECTION_NAME) >= 0);
+    ok = ok && (fwprintf(f, L"EnableAutorun=%ls\r\n", g_app.config.enable_autorun ? L"true" : L"false") >= 0);
+    ok = ok && (fwprintf(f, L"EnableTimedShutdown=%ls\r\n", g_app.config.enable_timed_shutdown ? L"true" : L"false") >= 0);
+    ok = ok && (fwprintf(f, L"ShutdownHour=%d\r\n", g_app.config.shutdown_hour) >= 0);
+    ok = ok && (fwprintf(f, L"ShutdownMinute=%d\r\n", g_app.config.shutdown_minute) >= 0);
+    ok = ok && (fwprintf(f, L"EnableIdleShutdown=%ls\r\n", g_app.config.enable_idle_shutdown ? L"true" : L"false") >= 0);
+    ok = ok && (fwprintf(f, L"IdleMinutes=%d\r\n", g_app.config.idle_minutes) >= 0);
+    ok = ok && (fwprintf(f, L"CountdownSeconds=%d\r\n", g_app.config.countdown_seconds) >= 0);
+    ok = ok && (fwprintf(f, L"HideMainWindow=%ls\r\n", g_app.config.hide_main_window ? L"true" : L"false") >= 0);
+    ok = ok && (fwprintf(f, L"ShowTrayIcon=%ls\r\n", g_app.config.show_tray_icon ? L"true" : L"false") >= 0);
+    ok = ok && (fwprintf(f, L"Action=%d\r\n", g_app.config.action) >= 0);
+    ok = ok && (fwprintf(f, L"GuardSkipFullscreen=%ls\r\n", g_app.config.guard_skip_fullscreen ? L"true" : L"false") >= 0);
+    ok = ok && (fwprintf(f, L"GuardSkipOnBattery=%ls\r\n", g_app.config.guard_skip_on_battery ? L"true" : L"false") >= 0);
+    ok = ok && (fwprintf(f, L"GuardSkipProcess=%ls\r\n", g_app.config.guard_skip_process ? L"true" : L"false") >= 0);
+    ok = ok && (fwprintf(f, L"GuardProcessList=%ls\r\n", g_app.config.guard_process_list) >= 0);
+
+    // fflush + fclose 的错误必须检查，否则磁盘满/配额不足会被静默吞掉
+    if (fflush(f) != 0) {
+        ok = FALSE;
+        SetLastError(ERROR_DISK_FULL);
+    }
+    if (fclose(f) != 0) {
+        ok = FALSE;
+        if (GetLastError() == ERROR_SUCCESS) SetLastError(ERROR_WRITE_FAULT);
+    }
+    f = NULL;
+
+    if (!ok) {
+        if (GetLastError() == ERROR_SUCCESS) SetLastError(ERROR_WRITE_FAULT);
         DeleteFileW(tmpPath);
         return FALSE;
     }
-    if (!MoveFileExW(tmpPath, configPath, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+
+    // 原子替换。同一目录内 MoveFileEx 为 rename 语义，不会失败于跨卷；
+    // 若被占用，短暂重试后再放弃。
+    BOOL moved = FALSE;
+    for (int attempt = 0; attempt < 5 && !moved; ++attempt) {
+        if (MoveFileExW(tmpPath, configPath, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+            moved = TRUE;
+        } else if (GetLastError() != ERROR_ACCESS_DENIED && GetLastError() != ERROR_SHARING_VIOLATION) {
+            break;
+        } else {
+            Sleep(20);
+        }
+    }
+    if (!moved) {
+        if (GetLastError() == ERROR_SUCCESS) SetLastError(ERROR_ACCESS_DENIED);
         DeleteFileW(tmpPath);
         return FALSE;
     }
+
     // 自己写完要刷新时间戳，否则会被热重载误判为“外部修改”
     RememberConfigTimestamp();
+    SetLastError(ERROR_SUCCESS);
     return TRUE;
 }
