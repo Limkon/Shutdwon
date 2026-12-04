@@ -43,11 +43,16 @@ jobs:
     - name: Smoke test (source guards + artifact)
       shell: pwsh
       run: |
-        python tests/smoke_test.py build/Release/ShutdownTray.exe
-        if ($LASTEXITCODE -ne 0) { throw "smoke test failed" }
+        New-Item -ItemType Directory -Force ci-logs | Out-Null
+        python tests/smoke_test.py build/Release/ShutdownTray.exe 2>&1 | Tee-Object ci-logs/smoke.log
+        $smokeExit = $LASTEXITCODE
+        "smoke_test.py exit code: $smokeExit" | Tee-Object ci-logs/smoke.log -Append
+        if ($smokeExit -ne 0) { throw "smoke test failed (exit $smokeExit)" }
         # rc.exe 会静默按 ANSI 代码页误读 UTF-8 资源，必须在产物里验证真实字符串
-        python tests/verify_resources.py build/Release/ShutdownTray.exe
-        if ($LASTEXITCODE -ne 0) { throw "resource encoding verification failed" }
+        python tests/verify_resources.py build/Release/ShutdownTray.exe 2>&1 | Tee-Object ci-logs/verify.log
+        $verifyExit = $LASTEXITCODE
+        "verify_resources.py exit code: $verifyExit" | Tee-Object ci-logs/verify.log -Append
+        if ($verifyExit -ne 0) { throw "resource encoding verification failed (exit $verifyExit)" }
 
         # 内置自检：直接调用生产代码路径（配置往返、热键文案、字符串资源）
         # 注意：PowerShell 的 & 不会等待 GUI 子系统程序退出（会立刻返回），
@@ -113,6 +118,7 @@ jobs:
           "selftest-report.txt missing" | Out-File diag/selftest-report.MISSING.txt
         }
         if (Test-Path build.log) { Copy-Item build.log diag/ -Force }
+        if (Test-Path ci-logs) { Copy-Item ci-logs/* diag/ -Force -Recurse }
         git config user.name "ci-diagnostics"
         git config user.email "ci@invalid"
         git checkout -b ci-diagnostics 2>$null
