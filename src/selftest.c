@@ -4,6 +4,7 @@
 #include "../include/hotkey.h"
 #include <stdio.h>
 #include <stdarg.h>
+#include <string.h>
 
 static int s_pass = 0;
 static int s_fail = 0;
@@ -18,7 +19,9 @@ static void Check(BOOL cond, const char* name) {
         s_fail++;
         Report("FAIL: %s\n", name);
         // GitHub Actions 注解，便于在 PR 页面直接看到失败项
-        printf("::error::selftest failed: %s\n", name);
+        char note[256];
+        _snprintf_s(note, sizeof(note), _TRUNCATE, "::error::selftest failed: %s\n", name);
+        ConsoleWrite(note);
     }
 }
 
@@ -191,13 +194,29 @@ static void TestStringResources(void) {
 
 // GUI 子系统程序默认没有控制台。从 cmd/PowerShell 启动时附着到父进程控制台，
 // 否则 CI 里会看不到任何输出（只拿到一个退出码）。
+//
+// 注意：这里必须用 Win32 句柄直接写，不能用 reopen("CONOUT$", stdout)。
+// freopen_s 失败时 MSVC 会把该流「关闭」，之后任何 printf 都会触发 CRT
+// 无效参数处理器把整个进程 abort —— 症状正是报告文件只有 BOM、后面的
+// 断言一行都没写出来（CI 上就是这么挂的）。
+static HANDLE s_console = INVALID_HANDLE_VALUE;
+
+static void ConsoleWrite(const char* text) {
+    if (s_console == INVALID_HANDLE_VALUE || !text) return;
+    DWORD written = 0;
+    ::WriteFile(s_console, text, (DWORD)strlen(text), &written, NULL);
+}
+
 static void AttachParentConsole(void) {
     if (!AttachConsole(ATTACH_PARENT_PROCESS)) {
         return; // 无父控制台（例如从资源管理器启动），静默跳过输出
     }
-    FILE* f = NULL;
-    freopen_s(&f, "CONOUT$", "w", stdout);
-    freopen_s(&f, "CONOUT$", "w", stderr);
+    HANDLE h = CreateFileW(L"CONOUT$", GENERIC_WRITE,
+                          FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+                          OPEN_EXISTING, 0, NULL);
+    if (h != INVALID_HANDLE_VALUE) {
+        s_console = h;
+    }
 }
 
 // 逐行同时输出到控制台与日志文件：没有控制台（如 Start-Process 启动）时，
@@ -211,17 +230,15 @@ static void Report(const char* fmt, ...) {
     vsnprintf(line, sizeof(line), fmt, args);
     va_end(args);
 
-    printf("%s", line);
-    fflush(stdout);
+    // 先落盘：即使后面控制台出问题，报告也一定是完整的
     if (s_reportFile) {
         fputs(line, s_reportFile);
         fflush(s_reportFile);
     }
+    ConsoleWrite(line);
 }
 
 int RunSelfTest(void) {
-    AttachParentConsole();
-
     // 报告写到 exe 同目录，便于 CI 作为产物收集
     WCHAR exePath[MAX_PATH];
     if (GetModuleFileNameW(NULL, exePath, MAX_PATH) > 0) {
@@ -235,7 +252,9 @@ int RunSelfTest(void) {
         }
     }
 
+    // 头一行先写、先 flush，然后才去碰控制台：这样任何后续崩溃都能从报告里看出停在哪
     Report("=== ShutdownTray self test ===\n");
+    AttachParentConsole();
 
     TestHotkeyFormatting();
     TestKeyFiltering();
