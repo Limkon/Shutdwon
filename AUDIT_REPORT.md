@@ -791,3 +791,57 @@ UIAutomation 能覆盖「点按钮」这类交互，但需求里真正容易回�
 - 已发布 `v1.5.0`，`ShutdownTray-v1.5.0.zip` 40,738 B
 - 排障用的 `ci-diagnostics` 分支已删除；`Publish diagnostics on failure` 步骤保留，
   以后 CI 再出现「拿不到日志」的失败可直接从该分支取报告
+
+---
+
+## 20. 1.5.1 日志开关（2026-12-04）
+
+### 20.1 需求
+
+日志此前是**无条件写盘**的：只要程序运行，同目录就会多出 `log.txt`，哪怕用户从不看。
+对便携式小工具来说这是多余的痕迹——拷到 U 盘里跑一次就留下一个文件，也让人怀疑它在偷偷记录。
+现在改成显式开关，**默认不勾选**。
+
+### 20.2 实现要点
+
+分成「路径」与「开关」两件事，避免开关生效时机错位：
+
+| 时机 | 动作 |
+| --- | --- |
+| 启动 | `InitLog()` 只解出 `log.txt` 的路径，**不写任何行** |
+| 读完配置 | `SetLogEnabled(config.enable_log)` 决定是否真的写 |
+| 点「保存设置」 | 再次 `SetLogEnabled(...)`，立即生效，无需重启 |
+
+`LogWrite` 的第一行就是 `if (!s_logEnabled || ...) return;`——关闭时完全丢弃，
+不建文件、不做轮转检查、不产生空文件。启动日志行也从 `InitLog` 里挪到了
+`SetLogEnabled` 之后，否则那条日志会被开关判断成"关闭"而丢掉（反过来如果写在
+`InitLog` 里、开关默认又没同步，就会出现"配置说关闭、文件却已建好"）。
+
+`ReadRecentLog` 在关闭时直接返回 0，界面据此显示
+「日志记录已关闭」而不是「暂无日志记录」——后者会让人以为日志在写但内容丢了。
+
+### 20.3 配置
+
+```ini
+EnableLog=false
+```
+
+缺失该键按关闭处理（`LOG_ENABLED_DEFAULT FALSE`），所以老配置文件升级上来也是关闭状态，
+不会突然开始写日志。
+
+### 20.4 自检新增
+
+`TestLogSwitch` 新增 6 项断言：
+
+- `LOG_ENABLED_DEFAULT == FALSE`（编译期常量兜底）
+- 配置文件不存在时生成的默认配置里 `enable_log == FALSE`
+- `EnableLog` 写入后能往返读回 `TRUE`
+- `SetLogEnabled(FALSE)` / `(TRUE)` 后 `IsLogEnabled()` 同步
+
+冒烟测试另加 9 项源码守卫：配置持久化、默认值、启动与保存两处生效点、
+开关在 `InitLog` 之后设置、写入被门控、查看窗口区分关闭与空、控件 ID 已声明。
+
+### 20.5 验证
+
+- 自检：`53 passed, 0 failed`，`RESULT: OK`
+- PR #1 CI：**success**（31s）
