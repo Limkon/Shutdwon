@@ -62,18 +62,8 @@ jobs:
                            -NoNewWindow -Wait -PassThru
         $selftestExit = $p.ExitCode
         # 十六进制更直观：0xC0000409 = stack buffer overrun/fast-fail，0xC0000005 = AV
+        # 十六进制更直观：0xC0000409 = fast-fail，0xC0000005 = 访问违例
         "selftest exit: $selftestExit (0x{0:X8})" -f $selftestExit | Tee-Object ci-logs/selftest.log
-        { Write-Host "selftest process exit code: $selftestExit" } | Tee-Object ci-logs/selftest.log -Append
-        if (Test-Path build/Release/selftest-report.txt) {
-          Write-Host "report size: $((Get-Item build/Release/selftest-report.txt).Length) bytes"
-          Write-Host "=== report head ==="
-          Get-Content build/Release/selftest-report.txt -TotalCount 12
-          Write-Host "=== report tail ==="
-          Get-Content build/Release/selftest-report.txt -Tail 12
-        } else {
-          Write-Host "report missing!"
-        }
-
         # 报告落盘 + 写入步骤摘要，这样即使拿不到 job log 也能看到每条断言
         if (Test-Path build/Release/selftest-report.txt) {
           $report = Get-Content build/Release/selftest-report.txt -Raw
