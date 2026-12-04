@@ -96,6 +96,26 @@ jobs:
         }
         if ($selftestExit -ne 0) { throw "selftest failed" }
 
+    # 失败时把自检报告提交到固定诊断分支：日志/注解/产物都可能拿不到，
+    # 但仓库内容一定可读，这是最可靠的回传通道。
+    - name: Publish diagnostics on failure
+      if: failure()
+      shell: pwsh
+      run: |
+        New-Item -ItemType Directory -Force diag | Out-Null
+        if (Test-Path build/Release/selftest-report.txt) {
+          Copy-Item build/Release/selftest-report.txt diag/ -Force
+        } else {
+          "selftest-report.txt missing" | Out-File diag/selftest-report.MISSING.txt
+        }
+        git config user.name "ci-diagnostics"
+        git config user.email "ci@invalid"
+        git checkout -b ci-diagnostics 2>$null
+        if ($LASTEXITCODE -ne 0) { git checkout ci-diagnostics }
+        git add -f diag
+        git commit -m "ci diagnostics: selftest report" 2>$null
+        if ($LASTEXITCODE -eq 0) { git push -f origin ci-diagnostics }
+
     - name: Upload selftest report
       if: always()
       uses: actions/upload-artifact@v7
