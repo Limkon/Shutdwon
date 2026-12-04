@@ -13,6 +13,10 @@ jobs:
   release:
     name: Build, smoke test, package and release
     runs-on: windows-latest
+    env:
+      # secrets 不能直接出现在 if: 条件里，先经 env 中转再判断
+      PFX_B64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
+      PFX_PASSWORD: ${{ secrets.WINDOWS_CERT_PFX_PASSWORD }}
 
     steps:
     - uses: actions/checkout@v5
@@ -40,11 +44,8 @@ jobs:
         if ($LASTEXITCODE -ne 0) { throw "smoke test failed" }
 
     - name: Sign (optional)
-      if: ${{ secrets.WINDOWS_CERT_PFX_BASE64 != '' }}
+      if: env.PFX_B64 != ''
       shell: pwsh
-      env:
-        PFX_B64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
-        PFX_PASSWORD: ${{ secrets.WINDOWS_CERT_PFX_PASSWORD }}
       run: |
         $pfx = Join-Path $env:RUNNER_TEMP 'codesign.pfx'
         [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:PFX_B64))
