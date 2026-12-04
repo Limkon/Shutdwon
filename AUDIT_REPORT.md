@@ -352,3 +352,54 @@ MessageBoxW(NULL, msg, L"权限不足", ...);
 - 无 Authenticode 证书，签名脚本未在真实证书上验证；`.github/workflows/release.yml` 中配置
   `WINDOWS_CERT_PFX_BASE64` / `WINDOWS_CERT_PFX_PASSWORD` 两个 Secrets 后即可自动签名。
 - STRINGTABLE 目前只有中文简体一份，新增语言需复制资源块并切换线程 UI 语言。
+
+---
+
+## 11. 1.1.0 功能拓展记录（2026-12-04）
+
+在 1.0.0 全量修复基础上，按"先防误伤、再堆功能"的思路落地三项。
+
+### 11.1 动作可选
+
+- `AppConfig.action`（`ACT_SHUTDOWN` / `ACT_RESTART` / `ACT_LOGOFF` / `ACT_SLEEP`），界面下拉选择。
+- 关机/重启走系统倒计时（`InitiateSystemShutdownExW` 的 reboot 参数 / `shutdown.exe -r`）；
+- 注销/睡眠无系统倒计时接口，改由本地定时器到点执行 `OnShutdownCountdownElapsed()`
+  （`ExitWindowsEx` / `SetSuspendState`，需链接 `PowrProf`）。
+- 状态栏倒计时文本改为"倒计时：进行中（动作名，N 秒后执行）"。
+
+### 11.2 守卫条件（防误关机）
+
+新增 `src/guard.c`：
+
+| 守卫 | 实现 |
+|---|---|
+| 前台全屏 | `GetForegroundWindow` + `GetMonitorInfoW` 比较窗口矩形与显示器矩形（容差 2px），排除桌面/任务栏/本程序 |
+| 指定进程 | `CreateToolhelp32Snapshot` 枚举进程名，逗号分隔列表，大小写不敏感 |
+| 电池供电 | `GetSystemPowerStatus` 的 `ACLineStatus == 0` |
+
+设计取舍：**自动触发过守卫，手动执行不过守卫**。守卫的目的是防误伤，不是防用户本人。
+被拦截时写 `warn` 日志 + 托盘气泡（`NIF_INFO`），不弹模态框打断用户。
+
+### 11.3 环形日志
+
+新增 `src/logfile.c`：
+
+- 路径 `%LOCALAPPDATA%\ShutdownTray\log.txt`，UTF-16LE + BOM（记事本友好）；
+- 超过 256 KB 轮转为 `log.txt.old`；
+- `CRITICAL_SECTION` 串行化写入，避免多线程交错；
+- 界面「查看日志」按钮打开只读窗口，从文件尾部倒读最多 64 KB / 200 行。
+
+### 11.4 编译期发现并修复的问题
+
+| 问题 | 原因 | 修复 |
+|---|---|---|
+| `PROCESSENTRY32W` 未定义 | 漏包含 `<tlhelp32.h>` | 补包含 |
+| `'&&': not valid as right operand has type 'void'` | `WritePrivateProfileStrW` 误声明 `void` | 改为返回 `BOOL` |
+| `UpdateStatusText` 重定义 | 新增代码调用点早于定义 | 补前置声明并统一 `(void)` 形参 |
+| `LNK2019: SetSuspendState` | 未链接电源管理库 | CMake 增加 `PowrProf` |
+
+### 11.5 冒烟测试增补
+
+新增 11 项断言：守卫模块存在性与三个判定来源、三处自动触发均经过 `AutoTriggerAllowed`、
+手动执行绕过守卫、日志分级/轮转/串行化、注销睡眠动作实现、版本号 CMake 与 rc 一致性。
+当前 `RESULT: OK`（共 60+ 项检查）。

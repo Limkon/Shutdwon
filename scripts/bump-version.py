@@ -30,6 +30,8 @@ def main():
     text = re.sub(r"PRODUCTVERSION\s+[\d,]+", f"PRODUCTVERSION  {dotted4}", text)
     text = re.sub(r'VALUE "FileVersion",\s+"[\d.]+"', f'VALUE "FileVersion",      "{ver}.0"', text)
     text = re.sub(r'VALUE "ProductVersion",\s+"[\d.]+"', f'VALUE "ProductVersion",   "{ver}.0"', text)
+    # 关于对话框显示的版本号（STRINGTABLE）
+    text = re.sub(r'(IDS_APP_VERSION\s+".*?v)[\d.]+"', rf'\g<1>{ver}"', text)
     rc.write_text(text, encoding="utf-8")
 
     print(f"版本号已更新为 {ver}")

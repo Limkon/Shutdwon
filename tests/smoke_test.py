@@ -163,7 +163,17 @@ def main():
         ok &= check(os.path.isfile(os.path.join(ROOT, rel)), f"exists {rel}")
     sign_ps1 = read("scripts/sign.ps1")
     ok &= check("signtool" in sign_ps1 and "SHA256" in sign_ps1, "sign script uses SHA256 signtool")
-    ok &= check("version" in resource_rc.lower() and "1,0,0,0" in resource_rc, "version resource embedded")
+    # 版本号随发布变更，这里只校验 VERSIONINFO 结构完整，具体数字由 bump-version.py 维护
+    ok &= check("VS_VERSION_INFO VERSIONINFO" in resource_rc and "FILEVERSION" in resource_rc
+                and "PRODUCTVERSION" in resource_rc, "version resource embedded")
+    cmake = read("CMakeLists.txt")
+    m_cmake = re.search(r"project\(ShutdownAssistant VERSION ([\d.]+)", cmake)
+    m_rc = re.search(r"FILEVERSION\s+(\d+),(\d+),(\d+),(\d+)", resource_rc)
+    if m_cmake and m_rc:
+        expected = m_cmake.group(1).split(".")
+        actual = [m_rc.group(1), m_rc.group(2), m_rc.group(3)]
+        ok &= check(expected == actual, f"version in sync (CMake {m_cmake.group(1)} vs rc {'.'.join(actual)})")
+        ok &= check(m_cmake.group(1) in resource_rc, "version string appears in STRINGTABLE")
 
     print("RESULT:", "OK" if ok else "FAILED")
     return 0 if ok else 1

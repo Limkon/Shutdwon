@@ -4,11 +4,14 @@ Windows 托盘应用：支持定时关机、闲置关机、开机自启、托盘
 
 ## 功能
 
-- 定时关机：每天到指定时刻自动关机（休眠错过后唤醒自动补触发）
+- **动作可选**：关机 / 重启 / 注销 / 睡眠
+- 定时关机：每天到指定时刻自动执行（休眠错过后唤醒自动补触发）
 - 闲置关机：键盘/鼠标闲置超过阈值后自动关机
 - 开机自启：写入 `HKCU\...\Run`（路径自动加引号）
 - 托盘常驻：双击/右键菜单/快捷键 `Ctrl+Alt+Q` 唤出主窗口
 - 关机倒计时：原生 API 优先，失败回退到 `shutdown.exe`（完整路径防劫持）
+- **守卫条件**：前台全屏 / 指定进程运行中 / 电池供电时自动跳过（手动执行不受影响）
+- **运行日志**：自动记录触发、跳过、取消、失败原因，界面内可直接查看
 - 配置：`%LOCALAPPDATA%\ShutdownTray\config.ini`（自动迁移旧 exe 目录配置）
 
 ## 构建
@@ -38,10 +41,42 @@ cd build && cpack -G ZIP
 
 > 注意：关闭“显示托盘图标”时请勿同时开启“启动时隐藏界面”，否则程序无入口（已做校验拦截）。
 
+## 守卫条件（防误关机）
+
+自动触发（定时 / 闲置）前会先检查守卫，任意一条命中则**跳过本次**并写日志 + 托盘气泡提示：
+
+| 守卫 | 判定方式 | 默认 |
+|---|---|---|
+| 全屏时跳过 | 前台窗口覆盖整个显示器且非桌面/任务栏/本程序 | 开 |
+| 指定进程运行时跳过 | `CreateToolhelp32Snapshot` 枚举进程名，逗号分隔列表，支持 `*.exe` 形式 | 关 |
+| 电池供电时跳过 | `GetSystemPowerStatus` 的 `ACLineStatus == 0` | 关 |
+
+手动点击“立即执行”**不受守卫限制**——守卫只防误伤，不该防用户本人。
+
+## 日志
+
+`%LOCALAPPDATA%\ShutdownTray\log.txt`（UTF-16LE + BOM，记事本可直接打开）。
+超过 256 KB 自动轮转为 `log.txt.old`。级别为 `info` / `warn` / `error`，
+记录动作调度、守卫拦截、取消、执行失败等信息，排查“为什么没关机”时先看这里。
+
 ## 配置文件
 
 `%LOCALAPPDATA%\ShutdownTray\config.ini`（UTF-16LE INI，`[Settings]` 节）。
 布尔值支持 `true/false/1/0/yes/no/on/off`（不区分大小写）。
+
+```ini
+[Settings]
+EnableTimedShutdown=true
+ShutdownHour=23
+ShutdownMinute=0
+IdleMinutes=30
+CountdownSeconds=30
+Action=0                      ; 0=关机 1=重启 2=注销 3=睡眠
+GuardSkipFullscreen=true
+GuardSkipOnBattery=false
+GuardSkipProcess=false
+GuardProcessList=render.exe,obs64.exe
+```
 
 ## 代码签名
 
