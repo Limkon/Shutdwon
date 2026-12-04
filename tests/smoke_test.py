@@ -196,6 +196,7 @@ def main():
 
     # --- 工程化守卫 ---
     for rel in ["scripts/sign.ps1", "scripts/sign.sh", "scripts/bump-version.py",
+                "tests/verify_resources.py",
                 ".github/workflows/build.yml", ".github/workflows/release.yml", ".gitignore"]:
         ok &= check(os.path.isfile(os.path.join(ROOT, rel)), f"exists {rel}")
     sign_ps1 = read("scripts/sign.ps1")
