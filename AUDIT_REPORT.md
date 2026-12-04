@@ -268,3 +268,87 @@ MessageBoxW(NULL, msg, L"权限不足", ...);
 ---
 
 *审计人：Arena Agent · 2026-12-04*
+
+---
+
+## 10. 修复与验证附录（2026-12-04 更新）
+
+本节记录针对上文各项的处理结果。代码已提交到 `arena/0a4dd2e4-shutdwon`，
+并通过 GitHub Actions 在 `windows-latest` 上完成真实 MSVC 编译验证。
+
+### 10.1 缺陷项处理
+
+| 编号 | 状态 | 处理方式 |
+|---|---|---|
+| S1 `%lu` 误用 | 已修复 | 全部改为先 `swprintf_s` 拼串再 `MessageBoxW`；格式化模板集中在 STRINGTABLE |
+| S2 命令行缓冲 | 已修复 | `cmdLine[MAX_PATH + 64]`，检查 `swprintf_s` 返回值，失败即返回 |
+| S3 立即关机死代码 | 已修复 | 窗口判断前移到 `SetShutdownTimers()` 之前 |
+| S4 无入口组合 | 已修复 | 保存时自动开启托盘并告警 + `Ctrl+Alt+Q` 热键兜底 |
+| H1 倒计时溢出 | 已修复 | `LoadConfig` / `GetConfigFromGUI` / `StartShutdownProcess` 三处钳制 |
+| H2 60 秒窗口漏触发 | 已修复 | 改为 `now >= scheduled && !executed_today` 语义 |
+| H3 自启未加引号 | 已修复 | 写带引号路径，读取兼容旧值 |
+| H4 `Global\` 互斥 | 已修复 | 改 `Local\`，创建失败报错退出 |
+| H5 保存返回值忽略 | 已修复 | 检查返回值 + 错误码提示；写入改为临时文件原子替换 |
+| H6 保存取消倒计时 | 已修复 | 仅 `is_shutdown_pending` 时取消 |
+| M1 裸命令回退 | 已修复 | 系统目录不可用直接失败 |
+| M2 `SetCurrentDirectory` | 已修复 | 已移除，改用显式全路径 |
+| M3 `GetModuleFileNameW` | 已修复 | 检查 0 / `>= MAX_PATH` |
+| M4 跨天判断 | 已修复 | 改用 `yyyymmdd` 时间戳比较 |
+| M5 可调整大小 | 已修复 | 固定尺寸窗口 |
+| M6 DPI 布局 | 已修复 | `GetDpiForWindow` + `MulDiv` 全量缩放 |
+| M7 键盘导航 | 已修复 | 控件补 `WS_TABSTOP` |
+| M8 `FindClose` / 空文件 | 已修复 | 校验句柄，空文件重写默认值 |
+| M9 布尔解析 | 已修复 | 多格式不区分大小写，缓冲扩至 32 |
+| M10 `GetTickCount` | 已修复 | 改用 `GetTickCount64` |
+| M11 闲置毫秒溢出 | 已修复 | `ULONGLONG` 运算 |
+| M12 字体句柄 | 已修复 | stock font 标记，避免误删 |
+| M13 立即关机用旧配置 | 已修复 | 触发前 `GetConfigFromGUI()` |
+| M14 配置在 exe 目录 | 已修复 | `%LOCALAPPDATA%\ShutdownTray`，兼容旧路径迁移 |
+| M15 退出路径不完整 | 已修复 | 主窗口与隐藏窗口都销毁，托盘先清理 |
+| L1 `_WIN32_WINNT` | 已修复 | 提升到 `0x0601` |
+| L2 编译加固 | 已修复 | C11 + `/W4 /permissive- /GS /sdl` + ASLR/DEP |
+| L3–L7 封装/冗余/死变量 | 已修复 | `SetSystemFont` 转 `static`、helper 内聚、删别名与死变量、ID 分段 |
+| L8 魔法数字 | 已修复 | 关键间隔与限制抽为 `common.h` 常量 |
+| L9 DPI 回退冗余 | 已修复 | 用 `GetModuleHandleW` |
+| L10 `STARTUPINFOW` | 已修复 | 显式 `ZeroMemory` + `si.cb = sizeof(si)` |
+| L11 等待超时 | 已修复 | 超时 `TerminateProcess` 并报错 |
+| L12 图标缓存 | 已修复 | 图标句柄缓存于 `g_app.hAppIcon` |
+| L13 非原子保存 | 已修复 | 临时文件 + `MoveFileEx(REPLACE_EXISTING\|WRITE_THROUGH)` |
+| L14 注册表返回值 | 已修复 | 检查返回值，`ENABLE` 失败上报界面 |
+| L15 版本信息 | 已修复 | `VS_VERSION_INFO` 启用 |
+| L16 命令行/异常过滤 | 已修复 | `--help` / `--version` + `SetUnhandledExceptionFilter` |
+| L17 全局状态/本地化 | 已修复 | 全部可变全局收敛为 `AppContext g_app`；界面文案进 STRINGTABLE |
+| L18 关闭无提示 | 已修复 | 首次关闭提示可再次唤出方式 |
+| L19 托盘键盘可达 | 已修复 | 支持 `NIN_KEYSELECT` |
+
+### 10.2 工程化项处理
+
+| 编号 | 状态 | 处理方式 |
+|---|---|---|
+| E1 `.gitignore` / 二进制入库 | 已修复 | 新增 `.gitignore`，`Shutdown.exe` 移出版本库 |
+| E2 `LICENSE` | 已修复 | 新增 MIT |
+| E3 README | 已修复 | 重写：功能/构建/使用/配置/签名/本地化/测试 |
+| E4 CI | 已修复 | push + PR 自动构建；新增 tag 触发的 release 工作流 |
+| E5 测试 | 已修复 | `tests/smoke_test.py`：布局/括号平衡/全局收敛/本地化一致性/回归断言 |
+| E6 代码签名 | 已交付脚本 | `scripts/sign.ps1`（signtool, SHA-256 + RFC3161 时间戳 + verify）、`scripts/sign.sh`（osslsigncode）；无证书，故未实际签名 |
+| E7 打包 | 已修复 | CMake `install()` + CPack ZIP；release 工作流产出 `ShutdownTray-vX.Y.Z.zip` |
+| E8 格式化 | 已修复 | 新增 `.editorconfig` |
+| E9 `ComCtl32` | 已修复 | 已链接 |
+| E10 版本可追溯 | 已修复 | 打标签 `v1.0.0`，release 页发布构建产物 |
+
+### 10.3 实际验证结果
+
+- GitHub Actions `Build Windows MSVC`（PR #1，提交 `bb5b488`）：**success** —— 配置、编译、冒烟测试、上传产物全部通过。
+- `Release` 工作流（标签 `v1.0.0`）：**success** —— 发布 `ShutdownTray-v1.0.0.zip`（26,465 字节）。
+- 冒烟测试：`RESULT: OK`。
+
+编译期发现并修正的真实问题（静态审查未发现）：`static LONG CALLBACK UnhandledExceptionFilter`
+与 Win32 导出的 `UnhandledExceptionFilter` 同名，MSVC 报 `C2491: definition of dllimport function not allowed`，
+已改名 `AppUnhandledExceptionFilter`。
+
+### 10.4 仍存局限
+
+- 未在真实 Windows 桌面做交互式运行测试（托盘交互、关机触发、DPI 多屏切换），仅完成编译与静态回归。
+- 无 Authenticode 证书，签名脚本未在真实证书上验证；`.github/workflows/release.yml` 中配置
+  `WINDOWS_CERT_PFX_BASE64` / `WINDOWS_CERT_PFX_PASSWORD` 两个 Secrets 后即可自动签名。
+- STRINGTABLE 目前只有中文简体一份，新增语言需复制资源块并切换线程 UI 语言。
