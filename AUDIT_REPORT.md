@@ -448,3 +448,51 @@ MessageBoxW(NULL, msg, L"权限不足", ...);
 - PR #1 CI（MSVC 编译 + 冒烟测试）：**success**，一次编译通过，无告警；
 - 冒烟测试新增 9 项断言（IPC 机制、魔数校验、命令行映射、时间戳跟踪、监视定时器、重载可达性），
   当前 `RESULT: OK`。
+
+---
+
+## 13. 1.2.1 界面乱码修复（2026-12-04）
+
+### 13.1 现象
+
+1.1.0 之后所有界面中文显示为 `å®šæ—¶é—²ç½®å…³æœºåŠ©æ‰‹` 一类字符（标题栏、标签、按钮、状态栏全部受影响）。
+
+### 13.2 根因
+
+`resources/resource.rc` 保存为**无 BOM 的 UTF-8**，而 `rc.exe` 默认按**系统 ANSI 代码页**
+（中文 Windows 为 GBK/936）解释字符串字面量。于是「定」的 UTF-8 三字节 `E5 AE 9A`
+被拆成三个独立 GBK 字符，输出到资源段就变成 `å®š`。
+
+这是 1.1.0 引入的回归：1.0.0 时界面文案硬编码在 `.c` 中，受 CMake 的 `/utf-8` 保护；
+搬迁到 `.rc` 后，那一层保护不复存在（`/utf-8` 只作用于 C/C++ 编译单元，不作用于 `rc.exe`）。
+
+### 13.3 修复
+
+| 措施 | 说明 |
+|---|---|
+| 写入 UTF-8 BOM | `rc.exe` 依 BOM 判定源文件编码，这是最可靠的方式 |
+| `#pragma code_page(65001)` | 双保险，必须位于所有字符串字面量之前 |
+| 冒烟测试 23 项编码断言 | BOM 存在、pragma 在 STRINGTABLE 之前、所有源文件均为合法 UTF-8 |
+| `tests/verify_resources.py` | **在编译产物中**断言 8 条界面字符串以正确 UTF-16LE 存在，且不含 `å®š` 等乱码标记 |
+
+关键教训：**编译通过 ≠ 字符串正确**。`rc.exe` 遇到编码问题不会报错，只会静默产出乱码。
+因此验证必须在产物层面做，而不能只检查源码。
+
+### 13.4 过程中踩的第二个坑
+
+`verify_resources.py` 首次接入 CI 后仍然失败，但**没有任何可读输出**。
+原因不在资源文件，而在验证器自身：Windows runner 的控制台/管道默认使用 ANSI 代码页，
+Python 打印中文断言时抛 `UnicodeEncodeError` 直接崩溃，CI 只能看到 `exit code 1`。
+
+修复：脚本内 `sys.stdout.reconfigure(encoding="utf-8", errors="replace")`，
+并在工作流全局设置 `PYTHONUTF8=1` / `PYTHONIOENCODING=utf-8`。
+
+这条值得单独记录 —— 排查中一度误以为是 BOM 没有进 git（实测 `git show HEAD:resources/resource.rc`
+首字节确为 `EF BB BF`），差点走错方向。
+
+### 13.5 验证
+
+- PR #1 CI：**success**，`Smoke test` 步骤（含 `verify_resources.py`）全部通过；
+- 冒烟测试：`RESULT: OK`；
+- 产物层面确认：exe 内含 `定时闲置关机助手`（`9a5b f665 f295 6e7f …`）、`保存设置`、
+  `立即执行`、`开机启动:`、`闲置关机:`、`显示托盘图标:`、`退出程序`、`程序启动失败` 的正确 UTF-16LE 字节。
