@@ -598,3 +598,43 @@ swprintf_s(g_app.config_file_path, ARRAYSIZE(g_app.config_file_path),
   `DetermineConfigPath` 内无 `CopyFileW`（不存在跨位置迁移）、配置文件名仍为 `config.ini`
 - 全仓 `grep LOCALAPPDATA` 已清零（源码、资源、文档）
 - PR #1 CI：**success**
+
+---
+
+## 16. 1.3.1「显示托盘图标」无法取消（2026-12-04）
+
+### 16.1 现象
+
+把「显示托盘图标」取消勾选后按保存，勾选又被重新勾上，表现为**该选项无法取消**。
+
+### 16.2 根因：入口保护写成了强制回写
+
+1.0.0 审计（S4）为修复"隐藏界面 + 无托盘导致程序完全无入口"，在保存流程里加了：
+
+```c
+if (g_app.config.hide_main_window && !g_app.config.show_tray_icon) {
+    ShowResMessage(...);
+    g_app.config.show_tray_icon = TRUE;                                        // 强制回写
+    SendMessage(GetDlgItem(hWnd, IDC_CHK_SHOW_TRAY_ICON), BM_SETCHECK, BST_CHECKED, 0);
+}
+```
+
+问题的本质是**方向错了**：用户想取消的是托盘，程序却把托盘重新打开。
+感觉上就是"点了没用/点不动"。
+
+### 16.3 修复
+
+| 层次 | 处理 |
+|---|---|
+| 交互层 | 点击任一复选框即刻联动：取消托盘时同时清掉「启动时隐藏界面」，让结果当场可见 |
+| 保存层 | 冲突时保留用户的托盘选择，改为关闭 `hide_main_window`，主窗口保持可见，程序仍有入口 |
+| 代码组织 | 新增 `SyncTrayAndHideCheckboxes()` 统一回写勾选状态，避免 `BM_SETCHECK` 散落各处 |
+| 文案 | 提示改为说明实际处理方式（"已自动取消『启动时隐藏界面』"）而非"已自动开启托盘图标" |
+
+核心判断：**保护入口的正确手段是不让它隐藏**，而不是否决用户的显式选择。
+
+### 16.4 验证
+
+- 冒烟测试新增 4 项断言：禁止把托盘选项回写为勾选、冲突须以清除 `hide_main_window` 解决、
+  两个复选框点击需触发即时联动、勾选状态须经单一 helper 同步
+- PR #1 CI：**success**
