@@ -787,4 +787,7 @@ UIAutomation 能覆盖「点按钮」这类交互，但需求里真正容易回�
 
 - 本地无 MSVC，全部编译与运行验证在 Actions 上完成
 - 自检报告：`42 passed, 0 failed`，`RESULT: OK`
-- PR #1 CI：**success**（35s）
+- PR #1 CI：**success**（34–36s，多轮复跑稳定）
+- 已发布 `v1.5.0`，`ShutdownTray-v1.5.0.zip` 40,738 B
+- 排障用的 `ci-diagnostics` 分支已删除；`Publish diagnostics on failure` 步骤保留，
+  以后 CI 再出现「拿不到日志」的失败可直接从该分支取报告
