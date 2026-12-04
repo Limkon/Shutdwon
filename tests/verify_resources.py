@@ -27,6 +27,14 @@ EXPECTED = [
 MOJIBAKE_MARKERS = ["å®š", "æ—¶", "é—²", "ç½®"]
 
 
+def check(cond, msg):
+    print(("PASS" if cond else "FAIL") + f": {msg}")
+    if not cond:
+        # GitHub Actions 注解，便于在 PR 页面直接看到失败项
+        print(f"::error::{msg}")
+    return cond
+
+
 def main():
     if len(sys.argv) < 2:
         print(__doc__)
@@ -40,16 +48,12 @@ def main():
     ok = True
 
     for text in EXPECTED:
-        needle = text.encode("utf-16-le")
-        present = needle in data
-        print(("PASS" if present else "FAIL") + f": exe contains UTF-16LE '{text}'")
-        ok &= present
+        ok &= check(text.encode("utf-16-le") in data,
+                    f"exe contains UTF-16LE '{text}'")
 
     for marker in MOJIBAKE_MARKERS:
-        needle = marker.encode("utf-16-le")
-        clean = needle not in data
-        print(("PASS" if clean else "FAIL") + f": no mojibake marker '{marker}'")
-        ok &= clean
+        ok &= check(marker.encode("utf-16-le") not in data,
+                    f"no mojibake marker '{marker}'")
 
     # VERSIONINFO 里的中文描述同样要正确
     desc = "定时闲置关机助手".encode("utf-16-le")
