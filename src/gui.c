@@ -171,6 +171,23 @@ static void ShowHotkeyRegisterFailure(HWND hWnd) {
     MessageBoxW(hWnd, msg, title, MB_OK | MB_ICONWARNING | MB_TOPMOST);
 }
 
+// 拼装“已最小化到托盘”提示。
+// 热键文案必须按当前配置动态生成 —— 写死旧组合会让用户按错键（v1.4.1 修复）。
+void BuildMinimizeHint(WCHAR* buf, int cch) {
+    if (!buf || cch <= 0) return;
+    buf[0] = L'\0';
+
+    if (g_app.config.enable_hotkey && g_app.hotkey_registered) {
+        WCHAR combo[64];
+        WCHAR fmt[512];
+        FormatHotkey(g_app.config.hotkey_modifiers, g_app.config.hotkey_vk, combo, ARRAYSIZE(combo));
+        LoadAppString(IDS_FMT_MSG_MINIMIZED_HOTKEY, fmt, ARRAYSIZE(fmt));
+        swprintf_s(buf, (size_t)cch, fmt, combo);
+    } else {
+        LoadAppString(IDS_MSG_MINIMIZED_NO_HOTKEY, buf, cch);
+    }
+}
+
 // 刷新热键相关控件：启用勾选 + 组合文本（未启用时显示“未启用”并禁用按钮）
 static void RefreshHotkeyControls(void) {
     if (!g_app.hMainWindow) return;
@@ -961,15 +978,7 @@ LRESULT CALLBACK MainWindowProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
                 WCHAR msg[512];
                 WCHAR title[64];
                 LoadAppString(IDS_TITLE_HINT, title, ARRAYSIZE(title));
-                if (g_app.config.enable_hotkey && g_app.hotkey_registered) {
-                    WCHAR combo[64];
-                    WCHAR fmt[512];
-                    FormatHotkey(g_app.config.hotkey_modifiers, g_app.config.hotkey_vk, combo, ARRAYSIZE(combo));
-                    LoadAppString(IDS_FMT_MSG_MINIMIZED_HOTKEY, fmt, ARRAYSIZE(fmt));
-                    swprintf_s(msg, ARRAYSIZE(msg), fmt, combo);
-                } else {
-                    LoadAppString(IDS_MSG_MINIMIZED_NO_HOTKEY, msg, ARRAYSIZE(msg));
-                }
+                BuildMinimizeHint(msg, ARRAYSIZE(msg));
                 MessageBoxW(hWnd, msg, title, MB_OK | MB_ICONINFORMATION | MB_TOPMOST);
             }
             ShowWindow(hWnd, SW_HIDE);   // 总是隐藏后台

@@ -18,6 +18,7 @@ SRC_FILES = [
     "src/logfile.c",
     "src/ipc.c",
     "src/hotkey.c",
+    "src/selftest.c",
 ]
 HEADER_FILES = [
     "include/common.h",
@@ -29,6 +30,7 @@ HEADER_FILES = [
     "include/logfile.h",
     "include/ipc.h",
     "include/hotkey.h",
+    "include/selftest.h",
 ]
 
 
@@ -182,6 +184,19 @@ def main():
                 "hotkey toggles visibility (show when hidden, hide when shown)")
     ok &= check("IDS_FMT_MSG_MINIMIZED_HOTKEY" in gui and "FormatHotkey" in gui,
                 "minimize hint renders the actual configured hotkey, not a hard-coded one")
+
+    # --- 内置自检（v1.5.0）---
+    st = sources["src/selftest.c"]
+    ok &= check("RunSelfTest" in st and "TestConfigRoundTrip" in st, "selftest covers config round-trip")
+    ok &= check("TestMinimizeHint" in st, "selftest covers hotkey-dependent minimize hint")
+    ok &= check("TestHotkeyFormatting" in st and "FormatHotkey" in st, "selftest covers hotkey formatting")
+    ok &= check("AttachConsole" in st, "selftest attaches to parent console (otherwise CI sees no output)")
+    ok &= check("--selftest" in main_c, "selftest reachable from command line")
+    ok &= check(main_c.index("--selftest") < main_c.index("TryDispatchCommandLine"),
+                "selftest runs before single-instance forwarding")
+    for wf in [".github/workflows/build.yml", ".github/workflows/release.yml"]:
+        wtxt = read(wf)
+        ok &= check("--selftest" in wtxt, f"{wf} runs selftest")
 
     # --- 托盘 / 隐藏界面 联动（v1.3.1 回归）---
     # 旧实现：取消托盘时直接把勾选改回 CHECKED，用户感觉“点不动”

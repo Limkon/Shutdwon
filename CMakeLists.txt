@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.10)
-project(ShutdownAssistant VERSION 1.4.1 LANGUAGES C)
+project(ShutdownAssistant VERSION 1.5.0 LANGUAGES C)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -26,6 +26,7 @@ set(SOURCES
     src/logfile.c
     src/ipc.c
     src/hotkey.c
+    src/selftest.c
 )
 
 # 资源文件

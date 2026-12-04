@@ -4,6 +4,7 @@
 #include "../include/gui.h"
 #include "../include/logfile.h"
 #include "../include/ipc.h"
+#include "../include/selftest.h"
 
 // 启用 ComCtl v6 视觉样式（按钮/编辑框现代主题绘制，边缘更平滑）
 #pragma comment(linker, "\"/manifestdependency:type='win32' \
@@ -90,6 +91,11 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrev, LPWSTR lpCmdLine, int 
     if (lpCmdLine && wcsstr(lpCmdLine, L"--version")) {
         ShowResMessage(NULL, IDS_APP_VERSION, IDS_TITLE_ABOUT, MB_OK | MB_ICONINFORMATION | MB_TOPMOST);
         return 0;
+    }
+
+    // --selftest 必须最优先处理：它不依赖单实例，也不能被转发给已运行实例
+    if (lpCmdLine && wcsstr(lpCmdLine, L"--selftest")) {
+        return RunSelfTest();
     }
 
     // 已有实例在运行时，把命令行指令转发给它（--cancel / --quit / --shutdown / --show）

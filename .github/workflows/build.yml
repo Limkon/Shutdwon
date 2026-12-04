@@ -45,6 +45,11 @@ jobs:
         python tests/verify_resources.py build/Release/ShutdownTray.exe
         if ($LASTEXITCODE -ne 0) { throw "resource encoding verification failed" }
 
+        # 内置自检：直接调用生产代码路径（配置往返、热键文案、字符串资源）
+        # 用 & 直接调用而非 Start-Process，保证 ATTACH_PARENT_PROCESS 能拿到控制台
+        & ./build/Release/ShutdownTray.exe --selftest
+        if ($LASTEXITCODE -ne 0) { throw "selftest failed" }
+
     - name: Upload Artifact
       uses: actions/upload-artifact@v7
       with:
