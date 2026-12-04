@@ -159,6 +159,17 @@ def main():
     ok &= check("OnShutdownCountdownElapsed" in ops, "countdown end handled locally for logoff/sleep")
     ok &= check("SetSuspendState" in ops and "ExitWindowsEx" in ops, "logoff/sleep actions implemented")
 
+    # --- 托盘 / 隐藏界面 联动（v1.3.1 回归）---
+    # 旧实现：取消托盘时直接把勾选改回 CHECKED，用户感觉“点不动”
+    ok &= check("g_app.config.show_tray_icon = TRUE;\n                        SyncTray"
+                not in gui, "cancelling tray icon is not overridden back to checked")
+    ok &= check("g_app.config.hide_main_window = FALSE;" in gui,
+                "tray/hide conflict resolves by clearing hide-on-startup instead")
+    ok &= check("case IDC_CHK_SHOW_TRAY_ICON:" in gui and "case IDC_CHK_HIDE_MAIN_WINDOW:" in gui,
+                "checkbox clicks trigger immediate mutual-exclusion in the UI")
+    ok &= check("SyncTrayAndHideCheckboxes" in gui,
+                "checkbox state synced from config via a single helper")
+
     # --- 配置位置（便携式：与主程序同目录，单一来源）---
     ok &= check("LOCALAPPDATA" not in main_c, "config path does not depend on %LOCALAPPDATA%")
     ok &= check("exeDir, CONFIG_FILE_BASE_NAME" in main_c,

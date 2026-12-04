@@ -15,7 +15,7 @@ IDI_APPICON ICON "app.ico"
 STRINGTABLE
 BEGIN
     IDS_APP_TITLE               "定时闲置关机助手"
-    IDS_APP_VERSION             "定时闲置关机助手 v1.3.0"
+    IDS_APP_VERSION             "定时闲置关机助手 v1.3.1"
     IDS_TRAY_SHOW_MAIN          "显示主界面"
     IDS_TRAY_SHUTDOWN_NOW       "立即执行"
     IDS_TRAY_CANCEL             "取消倒计时"
@@ -41,7 +41,7 @@ BEGIN
     IDS_BTN_SAVE                "保存设置"
     IDS_BTN_HIDE                "隐藏后台"
     IDS_STATUS_READY            "状态：就绪"
-    IDS_MSG_HIDE_TRAY_CONFLICT  "“启动时隐藏界面”与“显示托盘图标”不能同时关闭，否则程序将无入口。\n已自动开启托盘图标。"
+    IDS_MSG_HIDE_TRAY_CONFLICT  "“显示托盘图标”与“启动时隐藏界面”不能同时关闭，否则程序将失去所有入口。\n已自动取消“启动时隐藏界面”，主窗口将在启动时显示。"
     IDS_TITLE_HINT              "提示"
     IDS_FMT_SAVE_FAIL           "保存配置失败，错误码：%lu\n请检查磁盘空间与文件权限。"
     IDS_TITLE_SAVE_FAIL         "保存失败"
@@ -116,8 +116,8 @@ END
 
 // --- 版本信息 ---
 VS_VERSION_INFO VERSIONINFO
-FILEVERSION     1,3,0,0
-PRODUCTVERSION  1,3,0,0
+FILEVERSION     1,3,1,0
+PRODUCTVERSION  1,3,1,0
 FILEFLAGSMASK   0x3fL
 FILEFLAGS       0x0L
 FILEOS          VOS_NT_WINDOWS32
@@ -130,11 +130,11 @@ BEGIN
         BEGIN
             VALUE "CompanyName",      "MyCompany"
             VALUE "FileDescription",  "定时闲置关机助手"
-            VALUE "FileVersion",      "1.3.0.0"
+            VALUE "FileVersion",      "1.3.1.0"
             VALUE "InternalName",     "ShutdownTray"
             VALUE "OriginalFilename", "ShutdownTray.exe"
             VALUE "ProductName",      "Shutdown Assistant"
-            VALUE "ProductVersion",   "1.3.0.0"
+            VALUE "ProductVersion",   "1.3.1.0"
         END
     END
     BLOCK "VarFileInfo"

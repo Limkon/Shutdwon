@@ -159,6 +159,16 @@ static void ShowTrayContextMenu() {
     DestroyMenu(hMenu);
 }
 
+// 把“显示托盘图标 / 启动时隐藏界面”的当前配置值回写到勾选框。
+// 只做显示同步，不读取控件、不触发保存，避免与用户操作互相覆盖。
+static void SyncTrayAndHideCheckboxes(void) {
+    if (!g_app.hMainWindow) return;
+    SendMessage(GetDlgItem(g_app.hMainWindow, IDC_CHK_SHOW_TRAY_ICON), BM_SETCHECK,
+                g_app.config.show_tray_icon ? BST_CHECKED : BST_UNCHECKED, 0);
+    SendMessage(GetDlgItem(g_app.hMainWindow, IDC_CHK_HIDE_MAIN_WINDOW), BM_SETCHECK,
+                g_app.config.hide_main_window ? BST_CHECKED : BST_UNCHECKED, 0);
+}
+
 // 动作 -> 本地化名称（供状态栏与下拉框使用）
 static void LoadAppActionName(int action, WCHAR* buf, int cch) {
     static const int kActionIds[ACT_MAX + 1] = {
@@ -632,11 +642,13 @@ LRESULT CALLBACK MainWindowProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
                 case IDC_BTN_SAVE_SETTINGS: {
                     GetConfigFromGUI();
 
-                    // 防止“隐藏界面 + 无托盘”导致无入口
+                    // 防止“隐藏界面 + 无托盘”导致程序失去所有入口。
+                    // 处理方式：尊重用户取消托盘的意图，改为自动关闭“启动时隐藏界面”，
+                    // 让主窗口保持可见；而不是把托盘勾选强行改回勾选状态。
                     if (g_app.config.hide_main_window && !g_app.config.show_tray_icon) {
                         ShowResMessage(hWnd, IDS_MSG_HIDE_TRAY_CONFLICT, IDS_TITLE_HINT, MB_OK | MB_ICONWARNING | MB_TOPMOST);
-                        g_app.config.show_tray_icon = TRUE;
-                        SendMessage(GetDlgItem(hWnd, IDC_CHK_SHOW_TRAY_ICON), BM_SETCHECK, BST_CHECKED, 0);
+                        g_app.config.hide_main_window = FALSE;
+                        SyncTrayAndHideCheckboxes();
                     }
 
                     // 先判断是否需要立即触发（必须在 SetShutdownTimers 之前，
@@ -693,6 +705,20 @@ LRESULT CALLBACK MainWindowProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
                 case IDC_BTN_SHUTDOWN_NOW:
                     RunActionManually();
                     break;
+                case IDC_CHK_SHOW_TRAY_ICON:
+                case IDC_CHK_HIDE_MAIN_WINDOW: {
+                    // 两者至少要保留一个入口。用户取消其中任意一个时，
+                    // 立即把另一个也取消掉，让联动结果当场可见，
+                    // 而不是等点“保存设置”才被弹框纠正。
+                    BOOL trayOn = (SendMessage(GetDlgItem(hWnd, IDC_CHK_SHOW_TRAY_ICON), BM_GETCHECK, 0, 0) == BST_CHECKED);
+                    BOOL hideOn = (SendMessage(GetDlgItem(hWnd, IDC_CHK_HIDE_MAIN_WINDOW), BM_GETCHECK, 0, 0) == BST_CHECKED);
+
+                    if (!trayOn && hideOn) {
+                        // 取消托盘 -> 同时取消“启动时隐藏界面”，主窗口保持可见
+                        SendMessage(GetDlgItem(hWnd, IDC_CHK_HIDE_MAIN_WINDOW), BM_SETCHECK, BST_UNCHECKED, 0);
+                    }
+                    break;
+                }
                 case IDC_BTN_VIEW_LOG:
                     ShowLogWindow();
                     break;
