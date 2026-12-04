@@ -1,6 +1,7 @@
 #include "../include/system_ops.h"
 #include "../include/logfile.h"
 #include <stdio.h>
+#include <powrprof.h>
 
 // GetLastInputInfo 状态已收敛到 g_app（见 common.h AppContext）
 

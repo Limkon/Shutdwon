@@ -37,10 +37,12 @@ void FormatHotkey(UINT modifiers, UINT vk, WCHAR* buf, int cch) {
     if (!buf || cch <= 0) return;
     buf[0] = L'\0';
 
+    // 顺序固定为 Win/Ctrl/Alt/Shift：与 Windows 自身的写法一致（如 Win+Shift+F5），
+    // 且不能随传入的位序变化，否则同一组合在不同入口可能显示成两种样子。
+    if (modifiers & MOD_WIN)     wcscat_s(buf, (size_t)cch, L"Win+");
     if (modifiers & MOD_CONTROL) wcscat_s(buf, (size_t)cch, L"Ctrl+");
     if (modifiers & MOD_ALT)     wcscat_s(buf, (size_t)cch, L"Alt+");
     if (modifiers & MOD_SHIFT)   wcscat_s(buf, (size_t)cch, L"Shift+");
-    if (modifiers & MOD_WIN)     wcscat_s(buf, (size_t)cch, L"Win+");
 
     WCHAR keyName[64];
     keyName[0] = L'\0';
