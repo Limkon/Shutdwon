@@ -6,9 +6,9 @@
 BOOL LoadConfig(const WCHAR* configPath);
 BOOL SaveConfig(const WCHAR* configPath);
 
-// Helper functions (exposed in case needed, though mostly internal to config.c)
-BOOL GetPrivateProfileBoolW(LPCWSTR lpAppName, LPCWSTR lpKeyName, BOOL fDefault, LPCWSTR lpFileName);
-BOOL WritePrivateProfileBoolW(LPCWSTR lpAppName, LPCWSTR lpKeyName, BOOL fValue, LPCWSTR lpFileName);
-BOOL WritePrivateProfileIntW(LPCWSTR lpAppName, LPCWSTR lpKeyName, int iValue, LPCWSTR lpFileName);
+// 记录配置文件时间戳，供热重载检测（SaveConfig 之后也需要调用）
+void RememberConfigTimestamp(void);
+// 比较磁盘时间戳与记录值，返回 TRUE 表示文件已被外部修改
+BOOL IsConfigChangedOnDisk(void);
 
 #endif // CONFIG_H

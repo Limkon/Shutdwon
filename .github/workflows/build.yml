@@ -1,7 +1,19 @@
 name: Build Windows App
 
 on:
-    workflow_dispatch: # 允许手动触发
+  push:
+    branches: [master, main]
+  pull_request:
+  workflow_dispatch:
+
+# 失败时需推送诊断分支，默认 token 为只读会静默失败
+permissions:
+  contents: write
+
+env:
+  # Windows runner 默认用 ANSI 代码页输出，中文断言会直接抛 UnicodeEncodeError
+  PYTHONUTF8: "1"
+  PYTHONIOENCODING: "utf-8"
 
 jobs:
   build:
@@ -10,22 +22,114 @@ jobs:
 
     steps:
     - name: Checkout Source Code
-      uses: actions/checkout@v4
+      uses: actions/checkout@v6
 
     - name: Configure CMake
-      # -B build: 指定构建目录为 build
-      # -S .: 指定源码目录为当前目录
-      # -DCMAKE_BUILD_TYPE=Release: 配置为发布模式
       run: cmake -B build -S . -DCMAKE_BUILD_TYPE=Release
 
+    # 编译错误直接以 error 注解形式回传到提交，便于快速定位
     - name: Build Project
-      # --config Release: 确保 MSVC 使用 Release 配置进行编译
-      run: cmake --build build --config Release
+      shell: pwsh
+      run: |
+        $log = cmake --build build --config Release 2>&1 | Tee-Object -FilePath build.log
+        $log | ForEach-Object { Write-Host $_ }
+        if ($LASTEXITCODE -ne 0) {
+          $errors = @($log | Select-String -Pattern 'error|错误' | Select-Object -First 15)
+          foreach ($e in $errors) { Write-Host "::error::$($e.Line.Trim())" }
+          if ($errors.Count -eq 0) { Write-Host "::error::build failed with exit code $LASTEXITCODE" }
+          exit 1
+        }
+
+    - name: Smoke test (source guards + artifact)
+      shell: pwsh
+      run: |
+        New-Item -ItemType Directory -Force ci-logs | Out-Null
+        python tests/smoke_test.py build/Release/ShutdownTray.exe 2>&1 | Tee-Object ci-logs/smoke.log
+        $smokeExit = $LASTEXITCODE
+        "smoke_test.py exit code: $smokeExit" | Tee-Object ci-logs/smoke.log -Append
+        if ($smokeExit -ne 0) { throw "smoke test failed (exit $smokeExit)" }
+        # rc.exe 会静默按 ANSI 代码页误读 UTF-8 资源，必须在产物里验证真实字符串
+        python tests/verify_resources.py build/Release/ShutdownTray.exe 2>&1 | Tee-Object ci-logs/verify.log
+        $verifyExit = $LASTEXITCODE
+        "verify_resources.py exit code: $verifyExit" | Tee-Object ci-logs/verify.log -Append
+        if ($verifyExit -ne 0) { throw "resource encoding verification failed (exit $verifyExit)" }
+
+        # 内置自检：直接调用生产代码路径（配置往返、热键文案、字符串资源）
+        # 注意：PowerShell 的 & 不会等待 GUI 子系统程序退出（会立刻返回），
+        # 导致报告还没写完就去读、退出码也拿不到。必须显式 -Wait。
+        # -NoNewWindow 让子进程继承当前控制台，ATTACH_PARENT_PROCESS 才能成功。
+        $p = Start-Process -FilePath ./build/Release/ShutdownTray.exe -ArgumentList '--selftest' `
+                           -NoNewWindow -Wait -PassThru
+        $selftestExit = $p.ExitCode
+        # 十六进制更直观：0xC0000409 = stack buffer overrun/fast-fail，0xC0000005 = AV
+        # 十六进制更直观：0xC0000409 = fast-fail，0xC0000005 = 访问违例
+        "selftest exit: $selftestExit (0x{0:X8})" -f $selftestExit | Tee-Object ci-logs/selftest.log
+        # 报告落盘 + 写入步骤摘要，这样即使拿不到 job log 也能看到每条断言
+        if (Test-Path build/Release/selftest-report.txt) {
+          $report = Get-Content build/Release/selftest-report.txt -Raw
+          Write-Host "::group::selftest report"
+          Get-Content build/Release/selftest-report.txt | ForEach-Object { Write-Host $_ }
+          Write-Host "::endgroup::"
+          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "### Self test" 
+          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value '```'
+          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value $report
+          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value '```'
+          if ($report -notmatch 'RESULT: OK') {
+            # 把每条失败断言单独发注解，标题里带断言名 —— 即使拿不到 job log 也能定位
+            $failLines = $report -split "`n" | Where-Object { $_ -match '^FAIL:' }
+            foreach ($line in $failLines) {
+              $name = $line -replace '^FAIL:\s*', ''
+              Write-Host "::error title=selftest: $name::$name"
+            }
+            $failed = ($failLines | ForEach-Object { $_ -replace '^FAIL:\s*', '' }) -join ' / '
+            # throw 的消息会出现在任务失败说明里，这是当前环境唯一稳定可见的通道
+            throw "[SELFTEST] $failed"
+          }
+          $passed = [regex]::Match($report, '(\d+) passed').Groups[1].Value
+          Write-Host "selftest assertions passed: $passed"
+          if ([int]$passed -lt 30) {
+            Write-Host "::error::selftest ran only $passed assertions (expected >= 30)"
+            throw "selftest ran too few assertions ($passed)"
+          }
+        } else {
+          Write-Host "::error::selftest produced no report - it did not actually run"
+          throw "selftest produced no report (selftest did not actually run)"
+        }
+        if ($selftestExit -ne 0) { throw "selftest failed" }
+
+    # 失败时把自检报告提交到固定诊断分支：日志/注解/产物都可能拿不到，
+    # 但仓库内容一定可读，这是最可靠的回传通道。
+    - name: Publish diagnostics on failure
+      if: failure()
+      shell: pwsh
+      run: |
+        New-Item -ItemType Directory -Force diag | Out-Null
+        if (Test-Path build/Release/selftest-report.txt) {
+          Copy-Item build/Release/selftest-report.txt diag/ -Force
+        } else {
+          "selftest-report.txt missing" | Out-File diag/selftest-report.MISSING.txt
+        }
+        if (Test-Path build.log) { Copy-Item build.log diag/ -Force }
+        if (Test-Path ci-logs) { Copy-Item ci-logs/* diag/ -Force -Recurse }
+        git config user.name "ci-diagnostics"
+        git config user.email "ci@invalid"
+        git checkout -b ci-diagnostics 2>$null
+        if ($LASTEXITCODE -ne 0) { git checkout ci-diagnostics }
+        git add -f diag
+        git commit -m "ci diagnostics: selftest report" 2>$null
+        if ($LASTEXITCODE -eq 0) { git push -f origin ci-diagnostics; Write-Host "diagnostics push exit: $LASTEXITCODE" }
+
+    - name: Upload selftest report
+      if: always()
+      uses: actions/upload-artifact@v7
+      with:
+        name: selftest-report
+        path: build/Release/selftest-report.txt
+        if-no-files-found: warn
 
     - name: Upload Artifact
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v7
       with:
         name: ShutdownTray-Executable
-        # MSVC 默认会将 Release 版本的 exe 放在 build/Release 目录下
         path: build/Release/ShutdownTray.exe
         if-no-files-found: error
