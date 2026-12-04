@@ -496,3 +496,71 @@ Python 打印中文断言时抛 `UnicodeEncodeError` 直接崩溃，CI 只能看
 - 冒烟测试：`RESULT: OK`；
 - 产物层面确认：exe 内含 `定时闲置关机助手`（`9a5b f665 f295 6e7f …`）、`保存设置`、
   `立即执行`、`开机启动:`、`闲置关机:`、`显示托盘图标:`、`退出程序`、`程序启动失败` 的正确 UTF-16LE 字节。
+
+---
+
+## 14. 1.2.2 保存设置永远失败（2026-12-04）
+
+### 14.1 现象
+
+点“保存设置”必弹错误框：
+
+```
+保存失败
+保存配置失败，错误码：2
+请检查磁盘空间与文件权限。
+```
+
+不论磁盘是否充足、权限是否正常，**每次**都失败。
+
+### 14.2 根因：把“刷新缓存”的返回值当成失败
+
+`SaveConfig` 用下面这行判断写入是否成功：
+
+```c
+if (!ok || WritePrivateProfileStringW(NULL, NULL, NULL, tmpPath) == 0) {
+    return FALSE;   // 永远命中
+}
+```
+
+MSDN 对 `WritePrivateProfileString` 的返回值写得很明确：
+
+> If the function fails, **or if it flushes the cached version** of the most recently
+> accessed initialization file, **the return value is zero**.
+
+而 `NULL, NULL, NULL` 这一组参数正是“刷新该 INI 的缓存”的重载 ——
+**它成功时同样返回 0**。因此这个 `== 0` 永远为真，保存流程 100% 走进失败分支。
+
+### 14.3 错误码 2 是误导
+
+弹窗显示的 `ERROR_FILE_NOT_FOUND` 并非本次失败的真实原因，而是 `CopyFileW`
+（把现有配置复制成临时文件做基底）失败后**残留在 last-error 里的旧值**。
+`SaveConfig` 自身没有任何一处调用 `SetLastError`，界面直接读 `GetLastError()`
+自然读到别处留下的脏值。
+
+这条比 bug 本身更值得记：**错误码必须由出错的那一层显式设置**，
+否则日志和用户反馈都会指向错误方向。本次排查中它一度把人引向“文件被删了”的猜测。
+
+### 14.4 修复
+
+| 措施 | 理由 |
+|---|---|
+| 弃用 profile API 写回，直接生成完整 ini 文本（UTF-16LE） | 消除缓存语义陷阱；也避免 profile API 依赖进程工作目录/跨卷 rename 的问题 |
+| 检查 `fflush` / `fclose` 返回值 | 磁盘满、配额不足不再被静默吞掉 |
+| `MoveFileEx` 对 `ACCESS_DENIED`/`SHARING_VIOLATION` 重试 5 次 × 20ms | 杀软扫描或编辑器占用时不再一次失败就放弃 |
+| 入口 `SetLastError(ERROR_SUCCESS)`，每条失败路径显式 `SetLastError(真实码)` | 错误码不再残留，界面提示可信 |
+| 成功写 `info` 日志、失败写 `error` 日志（含错误码） | 用户下次报“保存失败”时，`log.txt` 里直接有依据 |
+
+### 14.5 验证
+
+- PR #1 CI（MSVC 编译 + 产物级资源验证 + 冒烟测试）：**success**；
+- 冒烟测试新增 6 项断言：禁止出现 `WritePrivateProfileStringW(NULL, NULL, NULL`、
+  必须使用 `fwprintf` + `ccs=UTF-16LE`、必须检查 `fflush`/`fclose`、
+  必须原子替换、必须具备 `SetLastError` 语义、必须刷新时间戳。
+
+### 14.6 附带修复：仓库历史对齐
+
+本轮排查时发现沙箱内本地 `.git` 被重置回初始提交 `b35bbe2`，
+此前 1.0.0–1.2.1 的全部提交只存在于远端。为避免覆盖远端历史，
+采用 `git reset --soft origin/<branch>` 将本地分支对齐远端后再重新提交，
+未使用任何强制推送。
