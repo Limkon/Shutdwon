@@ -5,7 +5,6 @@
 #include <stdio.h>
 #include <stdarg.h>
 #include <string.h>
-#include <errno.h>
 
 static int s_pass = 0;
 static int s_fail = 0;
@@ -236,9 +235,19 @@ static void AttachParentConsole(void) {
     }
 }
 
-// 逐行同时输出到控制台与日志文件：没有控制台（如 Start-Process 启动）时，
+// 逐行同时输出到控制台与报告文件：没有控制台（如 Start-Process 启动）时，
 // 结果会落盘，可被 CI 收集为产物，避免"步骤绿了但自检其实没跑"。
-static FILE* s_reportFile = NULL;
+//
+// 报告同样用裸 Win32 写，不走 CRT 的 stdio：`_wfopen_s(..., L"w, ccs=UTF-8")`
+// 打开的流在这里写第一行就会把进程 fast-fail（0xC0000409），报告只剩一个 BOM。
+// 直接用 WriteFile 写 UTF-8 字节，既没有这个问题，也没有代码页依赖。
+static HANDLE s_reportFile = INVALID_HANDLE_VALUE;
+
+static void ReportWrite(const char* text) {
+    if (s_reportFile == INVALID_HANDLE_VALUE || !text) return;
+    DWORD written = 0;
+    WriteFile(s_reportFile, text, (DWORD)strlen(text), &written, NULL);
+}
 
 static void Report(const char* fmt, ...) {
     char line[1024];
@@ -248,10 +257,8 @@ static void Report(const char* fmt, ...) {
     va_end(args);
 
     // 先落盘：即使后面控制台出问题，报告也一定是完整的
-    if (s_reportFile) {
-        fputs(line, s_reportFile);
-        fflush(s_reportFile);
-    }
+    ReportWrite(line);
+    FlushFileBuffers(s_reportFile);
     ConsoleWrite(line);
 }
 
@@ -276,12 +283,10 @@ int RunSelfTest(void) {
             *(slash + 1) = L'\0';
             Trace("path ready");
             if (swprintf_s(reportPath, ARRAYSIZE(reportPath), L"%lsselftest-report.txt", exePath) > 0) {
-                Trace("calling _wfopen_s");
-                errno_t openErr = _wfopen_s(&s_reportFile, reportPath, L"w, ccs=UTF-8");
-                char msg[96];
-                _snprintf_s(msg, sizeof(msg), _TRUNCATE,
-                            "fopen done err=%d file=%p", (int)openErr, (void*)s_reportFile);
-                Trace(msg);
+                s_reportFile = CreateFileW(reportPath, GENERIC_WRITE, FILE_SHARE_READ,
+                                           NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+                // UTF-8 BOM：记事本/Get-Content 以及 GitHub 都能正确识别编码
+                ReportWrite("\xEF\xBB\xBF");
             }
         }
     }
@@ -313,9 +318,10 @@ int RunSelfTest(void) {
     Report("--- %d passed, %d failed ---\n", s_pass, s_fail);
     Report("RESULT: %s\n", s_fail == 0 ? "OK" : "FAILED");
 
-    if (s_reportFile) {
-        fclose(s_reportFile);
-        s_reportFile = NULL;
+    if (s_reportFile != INVALID_HANDLE_VALUE) {
+        FlushFileBuffers(s_reportFile);
+        CloseHandle(s_reportFile);
+        s_reportFile = INVALID_HANDLE_VALUE;
     }
     return s_fail == 0 ? 0 : 1;
 }
