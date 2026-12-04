@@ -52,6 +52,8 @@ typedef struct {
     BOOL enable_hotkey;                // 是否启用全局热键
     UINT hotkey_modifiers;             // MOD_CONTROL / MOD_ALT / MOD_SHIFT / MOD_WIN 组合
     UINT hotkey_vk;                    // 虚拟键码（'Q' -> 0x51）
+    // 1.5.1 新增：运行日志开关（默认关闭，用户显式勾选才写 log.txt）
+    BOOL enable_log;                   // 是否记录运行日志
 } AppConfig;
 
 // --- Application Context ---
@@ -122,5 +124,6 @@ int LoadAppString(int id, WCHAR* buf, int cch);
 #define LOG_FILE_NAME   L"log.txt"
 #define LOG_MAX_BYTES   (256 * 1024)   // 超过后轮转为 log.txt.old
 #define LOG_SHOW_LINES  200            // “查看日志”窗口展示的最大行数
+#define LOG_ENABLED_DEFAULT FALSE      // 日志默认关闭：不勾选就不产生 log.txt
 
 #endif // COMMON_H

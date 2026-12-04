@@ -6,6 +6,9 @@
 static WCHAR s_logPath[MAX_PATH];
 static CRITICAL_SECTION s_logLock;
 static BOOL s_logLockReady = FALSE;
+// 日志总开关：由 SetLogEnabled 跟随配置。关闭时所有写入直接丢弃，
+// 不创建文件、不产生空目录，也不做轮转检查。
+static BOOL s_logEnabled = FALSE;
 
 // UTF-16LE 文件头，保证记事本直接打开不乱码
 static const unsigned char k_bom[2] = {0xFF, 0xFE};
@@ -37,7 +40,7 @@ static void RotateIfNeeded(void) {
 }
 
 static void LogWrite(const WCHAR* level, const WCHAR* fmt, va_list args) {
-    if (s_logPath[0] == L'\0') return;
+    if (!s_logEnabled || s_logPath[0] == L'\0') return;
     EnsureLock();
 
     WCHAR body[1024];
@@ -79,6 +82,14 @@ static void LogWrite(const WCHAR* level, const WCHAR* fmt, va_list args) {
     LeaveCriticalSection(&s_logLock);
 }
 
+void SetLogEnabled(BOOL enabled) {
+    s_logEnabled = enabled;
+}
+
+BOOL IsLogEnabled(void) {
+    return s_logEnabled;
+}
+
 void InitLog(const WCHAR* configPath) {
     EnsureLock();
     if (!configPath) return;
@@ -95,11 +106,8 @@ void InitLog(const WCHAR* configPath) {
         s_logPath[0] = L'\0';
         return;
     }
-    {
-        WCHAR start[96];
-        LoadAppString(IDS_LOG_START, start, ARRAYSIZE(start));
-        LogInfo(L"%ls", start);
-    }
+    // 启动日志不在这里写：InitLog 只负责定位路径，此时开关还没跟随配置，
+    // 由调用方在 SetLogEnabled 之后决定是否记录启动行。
 }
 
 static void LogAt(int levelId, const WCHAR* fmt, va_list args) {
@@ -133,6 +141,8 @@ void LogError(const WCHAR* fmt, ...) {
 int ReadRecentLog(WCHAR* buf, int cch, int maxLines) {
     if (!buf || cch <= 0) return 0;
     buf[0] = L'\0';
+    // 日志关闭时不读盘：界面据此显示“日志未启用”，而不是伪装成空日志
+    if (!s_logEnabled) return 0;
 
     FILE* f = NULL;
     if (_wfopen_s(&f, s_logPath, L"rb") != 0 || !f) return 0;

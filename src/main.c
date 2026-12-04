@@ -168,6 +168,15 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrev, LPWSTR lpCmdLine, int 
         return 1;
     }
 
+    // 日志开关跟随配置，默认关闭（不勾选就不生成 log.txt）。
+    // 必须在 InitLog 之后立刻生效：InitLog 只负责定位路径，开关决定是否真的写。
+    SetLogEnabled(g_app.config.enable_log);
+    if (g_app.config.enable_log) {
+        WCHAR start[96];
+        LoadAppString(IDS_LOG_START, start, ARRAYSIZE(start));
+        LogInfo(L"%ls", start);
+    }
+
     // 记录配置时间戳，供热重载检测
     RememberConfigTimestamp();
 

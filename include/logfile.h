@@ -3,6 +3,11 @@
 
 #include "common.h"
 
+// 日志总开关（默认关闭）。必须在 InitLog 之前设置：关闭时不会创建 log.txt，
+// 所有 LogInfo/LogWarn/LogError 调用都会直接丢弃。
+void SetLogEnabled(BOOL enabled);
+BOOL IsLogEnabled(void);
+
 // 初始化日志：日志文件与 config.ini 同目录（即主程序所在目录的 log.txt）。
 // 传入 config.ini 的完整路径，内部换成同目录的 log.txt。
 void InitLog(const WCHAR* configPath);

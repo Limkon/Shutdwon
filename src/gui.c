@@ -365,6 +365,7 @@ void ApplyConfigToGUI() {
     SendMessage(GetDlgItem(g_app.hMainWindow, IDC_CHK_GUARD_FULLSCREEN), BM_SETCHECK, g_app.config.guard_skip_fullscreen ? BST_CHECKED : BST_UNCHECKED, 0);
     SendMessage(GetDlgItem(g_app.hMainWindow, IDC_CHK_GUARD_BATTERY), BM_SETCHECK, g_app.config.guard_skip_on_battery ? BST_CHECKED : BST_UNCHECKED, 0);
     SendMessage(GetDlgItem(g_app.hMainWindow, IDC_CHK_GUARD_PROCESS), BM_SETCHECK, g_app.config.guard_skip_process ? BST_CHECKED : BST_UNCHECKED, 0);
+    SendMessage(GetDlgItem(g_app.hMainWindow, IDC_CHK_ENABLE_LOG), BM_SETCHECK, g_app.config.enable_log ? BST_CHECKED : BST_UNCHECKED, 0);
     SetDlgItemTextW(g_app.hMainWindow, IDC_EDIT_GUARD_LIST, g_app.config.guard_process_list);
     SendMessage(GetDlgItem(g_app.hMainWindow, IDC_CMB_ACTION), CB_SETCURSEL, (WPARAM)g_app.config.action, 0);
     RefreshHotkeyControls();
@@ -398,6 +399,7 @@ void GetConfigFromGUI() {
     g_app.config.guard_skip_process = (SendMessage(GetDlgItem(g_app.hMainWindow, IDC_CHK_GUARD_PROCESS), BM_GETCHECK, 0, 0) == BST_CHECKED);
 
     g_app.config.enable_hotkey = (SendMessage(GetDlgItem(g_app.hMainWindow, IDC_CHK_ENABLE_HOTKEY), BM_GETCHECK, 0, 0) == BST_CHECKED);
+    g_app.config.enable_log = (SendMessage(GetDlgItem(g_app.hMainWindow, IDC_CHK_ENABLE_LOG), BM_GETCHECK, 0, 0) == BST_CHECKED);
 
     LRESULT actionSel = SendMessage(GetDlgItem(g_app.hMainWindow, IDC_CMB_ACTION), CB_GETCURSEL, 0, 0);
     if (actionSel >= ACT_SHUTDOWN && actionSel <= ACT_MAX) {
@@ -466,7 +468,10 @@ static LRESULT CALLBACK LogWindowProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM
         case WM_CREATE: {
             WCHAR* text = (WCHAR*)calloc((size_t)LOG_SHOW_LINES * 512 + 1, sizeof(WCHAR));
             if (text) {
-                if (ReadRecentLog(text, LOG_SHOW_LINES * 512, LOG_SHOW_LINES) <= 0) {
+                // 关闭状态下不能显示成“暂无日志记录”，否则用户会以为日志在写但内容丢了
+                if (!IsLogEnabled()) {
+                    LoadAppString(IDS_MSG_LOG_DISABLED, text, LOG_SHOW_LINES * 512);
+                } else if (ReadRecentLog(text, LOG_SHOW_LINES * 512, LOG_SHOW_LINES) <= 0) {
                     LoadAppString(IDS_MSG_LOG_EMPTY, text, LOG_SHOW_LINES * 512);
                 }
                 RECT rc;
@@ -596,6 +601,8 @@ LRESULT CALLBACK MainWindowProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
             LoadAppString(IDS_LABEL_GUARD_BATTERY, lblGuardBatt, ARRAYSIZE(lblGuardBatt));
             LoadAppString(IDS_LABEL_GUARD_PROCESS, lblGuardProc, ARRAYSIZE(lblGuardProc));
             LoadAppString(IDS_BTN_VIEW_LOG, btnViewLog, ARRAYSIZE(btnViewLog));
+            WCHAR lblLog[64];
+            LoadAppString(IDS_LABEL_LOG, lblLog, ARRAYSIZE(lblLog));
             WCHAR lblHotkey[64], btnHotkeyCapture[64], hotkeyDisabled[64];
             LoadAppString(IDS_LABEL_HOTKEY, lblHotkey, ARRAYSIZE(lblHotkey));
             LoadAppString(IDS_BTN_HOTKEY_CAPTURE, btnHotkeyCapture, ARRAYSIZE(btnHotkeyCapture));
@@ -680,6 +687,14 @@ LRESULT CALLBACK MainWindowProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
                           (HMENU)(INT_PTR)IDC_BTN_HOTKEY_CAPTURE, NULL, NULL);
             yPos += lineSpacing + ScaleForDpi(5, dpi);
 
+            // 8.6 运行日志开关（默认不勾选：不勾选就不生成 log.txt）
+            CreateWindowW(L"STATIC", lblLog, WS_VISIBLE | WS_CHILD | SS_CENTERIMAGE,
+                          ScaleForDpi(20, dpi), yPos, lblGuardProcWidth, labelHeight, hWnd, NULL, NULL, NULL);
+            CreateWindowW(L"BUTTON", L"", WS_VISIBLE | WS_CHILD | WS_TABSTOP | BS_AUTOCHECKBOX,
+                          ScaleForDpi(200, dpi), yPos, chkWidthSmall, labelHeight, hWnd,
+                          (HMENU)(INT_PTR)IDC_CHK_ENABLE_LOG, NULL, NULL);
+            yPos += lineSpacing + ScaleForDpi(5, dpi);
+
             // 9. 按钮区域
             int windowWidth = clientRect.right - clientRect.left;
             int totalButtonsWidth = (buttonWidth * 4) + (buttonHorizontalSpacing * 3);
@@ -757,6 +772,8 @@ LRESULT CALLBACK MainWindowProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
                         MessageBoxW(hWnd, msg, title, MB_OK | MB_ICONERROR | MB_TOPMOST);
                         break;
                     }
+                    // 日志开关立即生效：关闭后不再追加、也不会新建 log.txt
+                    SetLogEnabled(g_app.config.enable_log);
                     LogInfo(L"config saved");
                     if (!SetAutorun(g_app.config.enable_autorun)) {
                         LogWarn(L"SetAutorun failed, err=%lu", GetLastError());

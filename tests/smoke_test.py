@@ -194,6 +194,23 @@ def main():
     ok &= check("--selftest" in main_c, "selftest reachable from command line")
     ok &= check(main_c.index("--selftest") < main_c.index("TryDispatchCommandLine"),
                 "selftest runs before single-instance forwarding")
+    # --- 日志开关（v1.5.1）---
+    cfg = sources["src/config.c"]
+    ok &= check("enable_log" in cfg and "EnableLog" in cfg, "log switch persisted in config")
+    ok &= check("LOG_ENABLED_DEFAULT" in cfg and "g_app.config.enable_log = LOG_ENABLED_DEFAULT" in cfg,
+                "log switch defaults to off on first run")
+    ok &= check("SetLogEnabled(g_app.config.enable_log)" in main_c,
+                "log switch applied at startup")
+    ok &= check(main_c.index("SetLogEnabled(") > main_c.index("InitLog("),
+                "log switch set after InitLog positioned the path")
+    ok &= check("SetLogEnabled(g_app.config.enable_log)" in gui,
+                "log switch applied immediately on save")
+    ok &= check("!s_logEnabled" in log_c, "log writes are gated by the switch")
+    ok &= check("IsLogEnabled" in gui, "log viewer distinguishes disabled from empty")
+    ok &= check("IDC_CHK_ENABLE_LOG" in gui and "IDC_CHK_ENABLE_LOG" in headers["include/resource.h"],
+                "log checkbox exists in UI")
+    ok &= check("TestLogSwitch" in st, "selftest covers the log switch")
+
     for wf in [".github/workflows/build.yml", ".github/workflows/release.yml"]:
         wtxt = read(wf)
         ok &= check("--selftest" in wtxt, f"{wf} runs selftest")

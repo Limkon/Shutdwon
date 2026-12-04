@@ -35,6 +35,7 @@
 #define IDC_LOG_TEXT                122
 #define IDC_CHK_ENABLE_HOTKEY       123
 #define IDC_BTN_HOTKEY_CAPTURE      124
+#define IDC_CHK_ENABLE_LOG          125
 
 // Tray Context Menu IDs
 #define IDM_TRAY_SHOW_MAIN          3001
@@ -79,6 +80,8 @@
 #define IDS_MSG_SAVED               1033
 #define IDS_FMT_MSG_MINIMIZED_HOTKEY 1108
 #define IDS_MSG_MINIMIZED_NO_HOTKEY 1109
+#define IDS_LABEL_LOG               1110
+#define IDS_MSG_LOG_DISABLED        1111
 #define IDS_MSG_UNHANDLED           1035
 #define IDS_TITLE_ERROR             1036
 #define IDS_HELP_TEXT               1037

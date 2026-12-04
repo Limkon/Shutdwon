@@ -15,7 +15,7 @@ IDI_APPICON ICON "app.ico"
 STRINGTABLE
 BEGIN
     IDS_APP_TITLE               "定时闲置关机助手"
-    IDS_APP_VERSION             "定时闲置关机助手 v1.5.0"
+    IDS_APP_VERSION             "定时闲置关机助手 v1.5.1"
     IDS_TRAY_SHOW_MAIN          "显示主界面"
     IDS_TRAY_SHUTDOWN_NOW       "立即执行"
     IDS_TRAY_CANCEL             "取消倒计时"
@@ -117,6 +117,8 @@ BEGIN
     IDS_BTN_HOTKEY_CAPTURE      "点击设置"
     IDS_BTN_HOTKEY_CANCEL       "请按下新组合（Esc 取消）"
     IDS_HOTKEY_DISABLED         "未启用"
+    IDS_LABEL_LOG               "记录运行日志:"
+    IDS_MSG_LOG_DISABLED        "日志记录已关闭。\n\n如需排障，请在主界面勾选“记录运行日志”并保存设置，之后会生成 log.txt。"
     IDS_FMT_HOTKEY_REGISTER_FAIL "热键 %ls 注册失败，可能已被其他程序占用。\n可在设置里换一个组合，或关闭热键。"
     IDS_TITLE_HOTKEY            "热键"
     IDS_MSG_HOTKEY_NEED_MODIFIER "热键必须包含至少一个修饰键（Ctrl / Alt / Shift / Win）。"
@@ -124,8 +126,8 @@ END
 
 // --- 版本信息 ---
 VS_VERSION_INFO VERSIONINFO
-FILEVERSION     1,5,0,0
-PRODUCTVERSION  1,5,0,0
+FILEVERSION     1,5,1,0
+PRODUCTVERSION  1,5,1,0
 FILEFLAGSMASK   0x3fL
 FILEFLAGS       0x0L
 FILEOS          VOS_NT_WINDOWS32
@@ -138,11 +140,11 @@ BEGIN
         BEGIN
             VALUE "CompanyName",      "MyCompany"
             VALUE "FileDescription",  "定时闲置关机助手"
-            VALUE "FileVersion",      "1.5.0.0"
+            VALUE "FileVersion",      "1.5.1.0"
             VALUE "InternalName",     "ShutdownTray"
             VALUE "OriginalFilename", "ShutdownTray.exe"
             VALUE "ProductName",      "Shutdown Assistant"
-            VALUE "ProductVersion",   "1.5.0.0"
+            VALUE "ProductVersion",   "1.5.1.0"
         END
     END
     BLOCK "VarFileInfo"

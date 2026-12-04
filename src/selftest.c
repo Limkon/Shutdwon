@@ -2,6 +2,7 @@
 #include "../include/config.h"
 #include "../include/gui.h"
 #include "../include/hotkey.h"
+#include "../include/logfile.h"
 #include <stdio.h>
 #include <stdarg.h>
 #include <string.h>
@@ -127,6 +128,7 @@ static void TestConfigRoundTrip(void) {
     g_app.config.enable_hotkey = TRUE;
     g_app.config.hotkey_modifiers = MOD_CONTROL | MOD_ALT | MOD_SHIFT;
     g_app.config.hotkey_vk = VK_F9;
+    g_app.config.enable_log = TRUE;
 
     Check(SaveConfig(cfgPath), "SaveConfig succeeds (no false failure)");
 
@@ -134,6 +136,7 @@ static void TestConfigRoundTrip(void) {
     g_app.config.action = ACT_SHUTDOWN;
     g_app.config.countdown_seconds = 1;
     g_app.config.hotkey_vk = 'A';
+    g_app.config.enable_log = FALSE;
     g_app.config.show_tray_icon = TRUE;
     wcscpy_s(g_app.config.guard_process_list, ARRAYSIZE(g_app.config.guard_process_list), L"");
 
@@ -151,6 +154,7 @@ static void TestConfigRoundTrip(void) {
     Check(g_app.config.hotkey_vk == VK_F9, "round-trip: HotkeyVk");
     Check(g_app.config.hotkey_modifiers == (MOD_CONTROL | MOD_ALT | MOD_SHIFT),
           "round-trip: HotkeyModifiers");
+    Check(g_app.config.enable_log == TRUE, "round-trip: EnableLog (opt-in survives save)");
 
     // 二次保存不应失败（历史 bug：把缓存刷新返回值当失败）
     Check(SaveConfig(cfgPath), "SaveConfig is idempotent");
@@ -191,6 +195,42 @@ static void TestStringResources(void) {
     // 缺失 ID 应安全返回 0 而不是崩溃
     n = LoadAppString(60000, buf, ARRAYSIZE(buf));
     Check(n == 0, "missing string ID returns 0 safely");
+}
+
+// 日志默认关闭：不勾选就不应该产生 log.txt
+static void TestLogSwitch(void) {
+    Check(LOG_ENABLED_DEFAULT == FALSE, "log switch defaults to off");
+
+    // LoadConfig 对缺失键的默认值必须是关闭
+    WCHAR tmpDir[MAX_PATH];
+    WCHAR cfgPath[MAX_PATH];
+    DWORD len = GetTempPathW(ARRAYSIZE(tmpDir), tmpDir);
+    if (len == 0 || len >= ARRAYSIZE(tmpDir)) {
+        Check(FALSE, "temp path available for log defaults");
+        return;
+    }
+    if (swprintf_s(cfgPath, ARRAYSIZE(cfgPath), L"%lsShutdownTraySelftest2\\config.ini", tmpDir) < 0) {
+        Check(FALSE, "temp config path for log defaults");
+        return;
+    }
+    WCHAR dir[MAX_PATH];
+    wcscpy_s(dir, ARRAYSIZE(dir), cfgPath);
+    WCHAR* slash = wcsrchr(dir, L'\\');
+    if (slash) { *slash = L'\0'; CreateDirectoryW(dir, NULL); }
+    DeleteFileW(cfgPath); // 确保走“配置文件不存在”的分支
+
+    Check(LoadConfig(cfgPath), "LoadConfig creates default config for log check");
+    Check(g_app.config.enable_log == FALSE, "missing EnableLog key defaults to off");
+
+    // 运行时开关：关闭后写入应被丢弃
+    SetLogEnabled(FALSE);
+    Check(IsLogEnabled() == FALSE, "SetLogEnabled(FALSE) disables writing");
+    SetLogEnabled(TRUE);
+    Check(IsLogEnabled() == TRUE, "SetLogEnabled(TRUE) enables writing");
+    SetLogEnabled(g_app.config.enable_log);
+
+    DeleteFileW(cfgPath);
+    RemoveDirectoryW(dir);
 }
 
 // GUI 子系统程序默认没有控制台。从 cmd/PowerShell 启动时附着到父进程控制台，
@@ -273,6 +313,7 @@ int RunSelfTest(void) {
     TestMinimizeHint();
     TestStringResources();
     TestConfigRoundTrip();
+    TestLogSwitch();
 
     Report("--- %d passed, %d failed ---\n", s_pass, s_fail);
     Report("RESULT: %s\n", s_fail == 0 ? "OK" : "FAILED");

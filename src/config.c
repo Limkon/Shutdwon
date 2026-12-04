@@ -80,6 +80,7 @@ static BOOL WriteDefaultConfigFile(const WCHAR* configPath) {
     fwprintf(f_create, L"EnableHotkey=%ls\n", g_app.config.enable_hotkey ? L"true" : L"false");
     fwprintf(f_create, L"HotkeyModifiers=%u\n", g_app.config.hotkey_modifiers);
     fwprintf(f_create, L"HotkeyVk=%u\n", g_app.config.hotkey_vk);
+    fwprintf(f_create, L"EnableLog=%ls\n", g_app.config.enable_log ? L"true" : L"false");
     fclose(f_create);
     return TRUE;
 }
@@ -128,6 +129,7 @@ BOOL LoadConfig(const WCHAR* configPath) {
     g_app.config.enable_hotkey = TRUE;
     g_app.config.hotkey_modifiers = HOTKEY_DEFAULT_MODIFIERS;
     g_app.config.hotkey_vk = HOTKEY_DEFAULT_VK;
+    g_app.config.enable_log = LOG_ENABLED_DEFAULT;
 
     hFind = FindFirstFileW(configPath, &findData);
     if (hFind == INVALID_HANDLE_VALUE) {
@@ -163,6 +165,8 @@ BOOL LoadConfig(const WCHAR* configPath) {
                                                                 (int)g_app.config.hotkey_modifiers, configPath);
     g_app.config.hotkey_vk = (UINT)GetPrivateProfileIntW(CONFIG_SECTION_NAME, L"HotkeyVk",
                                                          (int)g_app.config.hotkey_vk, configPath);
+    g_app.config.enable_log = GetPrivateProfileBoolW(CONFIG_SECTION_NAME, L"EnableLog",
+                                                     g_app.config.enable_log, configPath);
     ReadPrivateProfileStrW(CONFIG_SECTION_NAME, L"GuardProcessList", L"",
                            g_app.config.guard_process_list, ARRAYSIZE(g_app.config.guard_process_list), configPath);
 
@@ -211,6 +215,7 @@ BOOL SaveConfig(const WCHAR* configPath) {
     ok = ok && (fwprintf(f, L"EnableHotkey=%ls\r\n", g_app.config.enable_hotkey ? L"true" : L"false") >= 0);
     ok = ok && (fwprintf(f, L"HotkeyModifiers=%u\r\n", g_app.config.hotkey_modifiers) >= 0);
     ok = ok && (fwprintf(f, L"HotkeyVk=%u\r\n", g_app.config.hotkey_vk) >= 0);
+    ok = ok && (fwprintf(f, L"EnableLog=%ls\r\n", g_app.config.enable_log ? L"true" : L"false") >= 0);
 
     // fflush + fclose 的错误必须检查，否则磁盘满/配额不足会被静默吞掉
     if (fflush(f) != 0) {
