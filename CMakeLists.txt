@@ -33,7 +33,8 @@ set(RESOURCES resources/resource.rc)
 add_executable(ShutdownTray WIN32 ${SOURCES} ${RESOURCES})
 
 # 链接库
-target_link_libraries(ShutdownTray User32 Kernel32 Advapi32 Shell32 Gdi32 ComCtl32)
+# PowrProf: SetSuspendState（睡眠）；Shcore: 高分屏辅助
+target_link_libraries(ShutdownTray User32 Kernel32 Advapi32 Shell32 Gdi32 ComCtl32 PowrProf)
 
 # 安装规则
 install(TARGETS ShutdownTray RUNTIME DESTINATION bin)
