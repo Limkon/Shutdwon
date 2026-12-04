@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdarg.h>
 #include <string.h>
+#include <errno.h>
 
 static int s_pass = 0;
 static int s_fail = 0;
@@ -273,15 +274,24 @@ int RunSelfTest(void) {
         WCHAR* slash = wcsrchr(exePath, L'\\');
         if (slash) {
             *(slash + 1) = L'\0';
+            Trace("path ready");
             if (swprintf_s(reportPath, ARRAYSIZE(reportPath), L"%lsselftest-report.txt", exePath) > 0) {
-                _wfopen_s(&s_reportFile, reportPath, L"w, ccs=UTF-8");
+                Trace("calling _wfopen_s");
+                errno_t openErr = _wfopen_s(&s_reportFile, reportPath, L"w, ccs=UTF-8");
+                char msg[96];
+                _snprintf_s(msg, sizeof(msg), _TRUNCATE,
+                            "fopen done err=%d file=%p", (int)openErr, (void*)s_reportFile);
+                Trace(msg);
             }
         }
     }
 
     // 头一行先写、先 flush，然后才去碰控制台：这样任何后续崩溃都能从报告里看出停在哪
+    Trace("before first Report");
     Report("=== ShutdownTray self test ===\n");
+    Trace("after first Report");
     AttachParentConsole();
+    Trace("console attached");
 
     Trace("before hotkey formatting");
     TestHotkeyFormatting();
