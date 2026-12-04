@@ -16,6 +16,7 @@ SRC_FILES = [
     "src/system_ops.c",
     "src/guard.c",
     "src/logfile.c",
+    "src/ipc.c",
 ]
 HEADER_FILES = [
     "include/common.h",
@@ -25,6 +26,7 @@ HEADER_FILES = [
     "include/system_ops.h",
     "include/guard.h",
     "include/logfile.h",
+    "include/ipc.h",
 ]
 
 
@@ -156,6 +158,18 @@ def main():
     ok &= check("EnterCriticalSection" in log_c, "log writes are serialized")
     ok &= check("OnShutdownCountdownElapsed" in ops, "countdown end handled locally for logoff/sleep")
     ok &= check("SetSuspendState" in ops and "ExitWindowsEx" in ops, "logoff/sleep actions implemented")
+
+    # --- 1.2.0 热重载与单实例 IPC ---
+    ipc_c = sources["src/ipc.c"]
+    ok &= check("WM_COPYDATA" in ipc_c and "SendMessageTimeoutW" in ipc_c, "IPC uses WM_COPYDATA with timeout")
+    ok &= check("IPC_MAGIC" in ipc_c, "IPC payload is validated by magic")
+    ok &= check("WM_COPYDATA" in gui, "hidden window handles WM_COPYDATA")
+    ok &= check("TryDispatchCommandLine" in main_c, "command line dispatched to running instance")
+    ok &= check("--cancel" in ipc_c and "--quit" in ipc_c and "--reload" in ipc_c, "IPC command switches mapped")
+    ok &= check("IsConfigChangedOnDisk" in sources["src/config.c"], "config timestamp tracking implemented")
+    ok &= check("RememberConfigTimestamp" in sources["src/config.c"], "config timestamp refreshed after save")
+    ok &= check("IDT_TIMER_WATCH_CONFIG" in gui, "config watcher timer wired")
+    ok &= check("ReloadConfigFromDisk" in gui and "ReloadConfigFromDisk" in ipc_c, "hot reload reachable via IPC")
 
     # --- 工程化守卫 ---
     for rel in ["scripts/sign.ps1", "scripts/sign.sh", "scripts/bump-version.py",

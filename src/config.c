@@ -84,6 +84,27 @@ static BOOL WriteDefaultConfigFile(const WCHAR* configPath) {
     return TRUE;
 }
 
+// --- 配置热重载支持 ---
+static FILETIME s_configWriteTime = {0, 0};
+
+void RememberConfigTimestamp(void) {
+    WIN32_FILE_ATTRIBUTE_DATA fad;
+    if (GetFileAttributesExW(g_app.config_file_path, GetFileExInfoStandard, &fad)) {
+        s_configWriteTime = fad.ftLastWriteTime;
+    } else {
+        s_configWriteTime.dwLowDateTime = 0;
+        s_configWriteTime.dwHighDateTime = 0;
+    }
+}
+
+BOOL IsConfigChangedOnDisk(void) {
+    WIN32_FILE_ATTRIBUTE_DATA fad;
+    if (!GetFileAttributesExW(g_app.config_file_path, GetFileExInfoStandard, &fad)) {
+        return FALSE; // 文件被删除或不可读时不做热重载
+    }
+    return CompareFileTime(&fad.ftLastWriteTime, &s_configWriteTime) != 0;
+}
+
 // --- Configuration Functions ---
 BOOL LoadConfig(const WCHAR* configPath) {
     WIN32_FIND_DATAW findData;
@@ -177,5 +198,7 @@ BOOL SaveConfig(const WCHAR* configPath) {
         DeleteFileW(tmpPath);
         return FALSE;
     }
+    // 自己写完要刷新时间戳，否则会被热重载误判为“外部修改”
+    RememberConfigTimestamp();
     return TRUE;
 }

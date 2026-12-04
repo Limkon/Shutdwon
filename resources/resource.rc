@@ -46,7 +46,7 @@ BEGIN
     IDS_MSG_MINIMIZED           "程序已最小化到托盘后台运行。\n如需退出，请右键托盘图标选择“退出程序”，或按 Ctrl+Alt+Q 唤出主窗口。"
     IDS_MSG_UNHANDLED           "程序发生未预期的错误，即将退出。\n如问题持续出现，请联系开发者并提供复现步骤。"
     IDS_TITLE_ERROR             "程序错误"
-    IDS_HELP_TEXT               "定时闲置关机助手\n\n用法：ShutdownTray.exe [--help|--version]\n\n  --help     显示本帮助\n  --version  显示版本号\n\n快捷键：Ctrl+Alt+Q 唤出主窗口"
+    IDS_HELP_TEXT               "定时闲置关机助手\n\n用法：ShutdownTray.exe [选项]\n\n  --help       显示本帮助\n  --version    显示版本号\n  --show       唤出已运行的实例（默认行为）\n  --cancel     取消已安排的关机/重启/注销/睡眠\n  --shutdown   立即按当前配置执行（--now 等价）\n  --reload     重新加载 config.ini（手工改配置后无需重启）\n  --quit       退出正在运行的实例\n\n以上开关在程序已运行时通过单实例通道生效。\n\n快捷键：Ctrl+Alt+Q 唤出主窗口\n配置文件：%LOCALAPPDATA%\\ShutdownTray\\config.ini"
     IDS_TITLE_HELP              "帮助"
     IDS_TITLE_ABOUT             "关于"
     IDS_ERR_NO_PATH             "致命错误：无法确定程序路径！请将程序放置在有效位置。"

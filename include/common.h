@@ -94,6 +94,7 @@ int LoadAppString(int id, WCHAR* buf, int cch);
 #define TIMER_CHECK_IDLE_MS            (30 * 1000)
 #define TIMER_CHECK_TIMED_SHUTDOWN_MS  (60 * 1000)
 #define TIMER_UPDATE_STATUS_MS         (1000)
+#define TIMER_WATCH_CONFIG_MS          (5000)  // 外部修改 config.ini 的检测间隔
 
 // --- Validation limits ---
 #define COUNTDOWN_MIN_SECONDS 0

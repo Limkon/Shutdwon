@@ -24,6 +24,7 @@ set(SOURCES
     src/system_ops.c
     src/guard.c
     src/logfile.c
+    src/ipc.c
 )
 
 # 资源文件

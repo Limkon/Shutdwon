@@ -3,6 +3,7 @@
 #include "../include/system_ops.h"
 #include "../include/guard.h"
 #include "../include/logfile.h"
+#include "../include/ipc.h"
 #include <commctrl.h>
 
 // 兼容极老 SDK：NOTIFYICON_VERSION_4 未定义时兜底
@@ -158,9 +159,6 @@ static void ShowTrayContextMenu() {
     DestroyMenu(hMenu);
 }
 
-// 状态栏刷新（定义在下方；此处前置声明，供 RunActionManually / ApplyConfigToGUI 调用）
-static void UpdateStatusText(void);
-
 // 动作 -> 本地化名称（供状态栏与下拉框使用）
 static void LoadAppActionName(int action, WCHAR* buf, int cch) {
     static const int kActionIds[ACT_MAX + 1] = {
@@ -229,7 +227,7 @@ static void FormatMinutesToHMS(long total_minutes, WCHAR* buf, size_t cch) {
     }
 }
 
-static void UpdateStatusText(void) {
+void UpdateStatusText(void) {
     if (!g_app.hMainWindow) return;
 
     WCHAR timed_part[128];
@@ -356,6 +354,38 @@ void GetConfigFromGUI() {
     if (g_app.config.idle_minutes > IDLE_MINUTES_MAX) g_app.config.idle_minutes = IDLE_MINUTES_MAX;
     if (g_app.config.countdown_seconds < COUNTDOWN_MIN_SECONDS) g_app.config.countdown_seconds = COUNTDOWN_MIN_SECONDS;
     if (g_app.config.countdown_seconds > COUNTDOWN_MAX_SECONDS) g_app.config.countdown_seconds = COUNTDOWN_MAX_SECONDS;
+}
+
+// --- 配置热重载 ---
+// 从磁盘重新读取配置，刷新界面与定时器。用于：
+//   1) 外部编辑器修改 config.ini 后 5 秒内自动生效
+//   2) IPC --reload 命令
+void ReloadConfigFromDisk(void) {
+    if (!LoadConfig(g_app.config_file_path)) {
+        LogError(L"reload: LoadConfig failed");
+        return;
+    }
+    // 重新加载后今天的执行状态需要重算，避免刷新配置导致当天重复执行或漏执行
+    SYSTEMTIME st;
+    GetLocalTime(&st);
+    long nowSec = st.wHour * 3600 + st.wMinute * 60 + st.wSecond;
+    long schedSec = g_app.config.shutdown_hour * 3600 + g_app.config.shutdown_minute * 60;
+    g_app.shutdown_executed_today = (g_app.config.enable_timed_shutdown && nowSec >= schedSec);
+    g_app.last_handled_date_stamp = (DWORD)st.wYear * 10000 + (DWORD)st.wMonth * 100 + (DWORD)st.wDay;
+
+    SetAutorun(g_app.config.enable_autorun);
+
+    // 托盘图标随配置显隐
+    if (g_app.config.show_tray_icon && !g_app.tray_icon_added) {
+        CreateTrayIcon();
+    } else if (!g_app.config.show_tray_icon && g_app.tray_icon_added) {
+        RemoveTrayIcon();
+    }
+
+    ApplyConfigToGUI();
+    SetShutdownTimers();
+    UpdateStatusText();
+    LogInfo(L"config reloaded");
 }
 
 // --- 日志查看窗口 ---
@@ -764,6 +794,8 @@ LRESULT CALLBACK HiddenWindowProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPa
     switch (msg) {
         case WM_CREATE:
             g_app.hHiddenWindow = hWnd;
+            // 监听外部对 config.ini 的修改（手工编辑后无需重启）
+            SetTimer(hWnd, IDT_TIMER_WATCH_CONFIG, TIMER_WATCH_CONFIG_MS, NULL);
             break;
 
         case WM_TIMER:
@@ -806,6 +838,10 @@ LRESULT CALLBACK HiddenWindowProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPa
                         }
                     }
                 }
+            } else if (LOWORD(wParam) == IDT_TIMER_WATCH_CONFIG) {
+                if (IsConfigChangedOnDisk()) {
+                    ReloadConfigFromDisk();
+                }
             } else if (LOWORD(wParam) == IDT_TIMER_SHUTDOWN_COUNTDOWN) {
                 KillTimer(hWnd, IDT_TIMER_SHUTDOWN_COUNTDOWN);
                 // 注销/睡眠由本地执行；关机/重启时系统已在动作中，这里只清理状态
@@ -823,9 +859,14 @@ LRESULT CALLBACK HiddenWindowProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPa
                 KillTimer(hWnd, IDT_TIMER_CHECK_IDLE);
                 KillTimer(hWnd, IDT_TIMER_CHECK_TIMED_SHUTDOWN);
                 KillTimer(hWnd, IDT_TIMER_SHUTDOWN_COUNTDOWN);
+                KillTimer(hWnd, IDT_TIMER_WATCH_CONFIG);
                 g_app.is_shutdown_pending = FALSE;
             }
             return 0;
+        case WM_COPYDATA:
+            // 单实例 IPC：由另一个进程实例转发命令行指令
+            return HandleIpcCopyData((COPYDATASTRUCT*)lParam) ? TRUE : FALSE;
+
         case WM_QUERYENDSESSION:
             return TRUE;
         case WM_DESTROY:

@@ -3,6 +3,7 @@
 #include "../include/system_ops.h"
 #include "../include/gui.h"
 #include "../include/logfile.h"
+#include "../include/ipc.h"
 
 // 启用 ComCtl v6 视觉样式（按钮/编辑框现代主题绘制，边缘更平滑）
 #pragma comment(linker, "\"/manifestdependency:type='win32' \
@@ -111,6 +112,11 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrev, LPWSTR lpCmdLine, int 
         return 0;
     }
 
+    // 已有实例在运行时，把命令行指令转发给它（--cancel / --quit / --shutdown / --show）
+    if (TryDispatchCommandLine(lpCmdLine)) {
+        return 0;
+    }
+
     // 启用 DPI 感知（必须在创建任何窗口之前）
     EnableDpiAwareness();
 
@@ -160,6 +166,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrev, LPWSTR lpCmdLine, int 
             SetWindowPos(existing_hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
             SetForegroundWindow(existing_hwnd);
         }
+        // 走到这里说明窗口尚未创建完成（另一个实例正在启动），直接退出即可
         CloseHandle(g_app.hMutex);
         g_app.hMutex = NULL;
         return 0;
@@ -174,6 +181,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrev, LPWSTR lpCmdLine, int 
         g_app.hMutex = NULL;
         return 1;
     }
+
+    // 记录配置时间戳，供热重载检测
+    RememberConfigTimestamp();
 
     // 设置开机启动
     SetAutorun(g_app.config.enable_autorun);
@@ -276,7 +286,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrev, LPWSTR lpCmdLine, int 
     }
 
     // 清理资源
-    LogInfo(L"==== exit ====");
+    LogInfo(L"==== stop ====");
     if (g_app.hLogWindow && IsWindow(g_app.hLogWindow)) {
         DestroyWindow(g_app.hLogWindow);
     }
