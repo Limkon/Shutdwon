@@ -37,7 +37,10 @@ jobs:
         python tests/smoke_test.py build/Release/ShutdownTray.exe
         if ($LASTEXITCODE -ne 0) { throw "smoke test failed" }
         # rc.exe 会静默按 ANSI 代码页误读 UTF-8 资源，必须在产物里验证真实字符串
-        python tests/verify_resources.py build/Release/ShutdownTray.exe
+        python tests/verify_resources.py build/Release/ShutdownTray.exe 2>&1 | ForEach-Object {
+          Write-Host $_
+          if ($_ -match '^FAIL') { Write-Host "::error::$($_)" }
+        }
         if ($LASTEXITCODE -ne 0) { throw "resource encoding verification failed" }
 
     - name: Upload Artifact
