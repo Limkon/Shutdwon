@@ -6,6 +6,10 @@ on:
   pull_request:
   workflow_dispatch:
 
+# 失败时需推送诊断分支，默认 token 为只读会静默失败
+permissions:
+  contents: write
+
 env:
   # Windows runner 默认用 ANSI 代码页输出，中文断言会直接抛 UnicodeEncodeError
   PYTHONUTF8: "1"
@@ -114,7 +118,7 @@ jobs:
         if ($LASTEXITCODE -ne 0) { git checkout ci-diagnostics }
         git add -f diag
         git commit -m "ci diagnostics: selftest report" 2>$null
-        if ($LASTEXITCODE -eq 0) { git push -f origin ci-diagnostics }
+        if ($LASTEXITCODE -eq 0) { git push -f origin ci-diagnostics; Write-Host "diagnostics push exit: $LASTEXITCODE" }
 
     - name: Upload selftest report
       if: always()
