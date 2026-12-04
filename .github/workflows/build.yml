@@ -18,8 +18,18 @@ jobs:
     - name: Configure CMake
       run: cmake -B build -S . -DCMAKE_BUILD_TYPE=Release
 
+    # 编译错误直接以 error 注解形式回传到提交，便于快速定位
     - name: Build Project
-      run: cmake --build build --config Release
+      shell: pwsh
+      run: |
+        $log = cmake --build build --config Release 2>&1 | Tee-Object -FilePath build.log
+        $log | ForEach-Object { Write-Host $_ }
+        if ($LASTEXITCODE -ne 0) {
+          $errors = @($log | Select-String -Pattern 'error|错误' | Select-Object -First 15)
+          foreach ($e in $errors) { Write-Host "::error::$($e.Line.Trim())" }
+          if ($errors.Count -eq 0) { Write-Host "::error::build failed with exit code $LASTEXITCODE" }
+          exit 1
+        }
 
     - name: Smoke test (source guards + artifact)
       shell: pwsh
