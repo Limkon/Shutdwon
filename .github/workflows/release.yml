@@ -68,9 +68,14 @@ jobs:
           Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value $report
           Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value '```'
           if ($report -notmatch 'RESULT: OK') {
-            $failed = ($report -split "`n" | Where-Object { $_ -match '^FAIL:' }) -join '; '
-            Write-Host "::error::selftest report not OK: $failed"
-            throw "selftest report does not say OK"
+            # 把每条失败断言单独发注解，标题里带断言名 —— 即使拿不到 job log 也能定位
+            $failLines = $report -split "`n" | Where-Object { $_ -match '^FAIL:' }
+            foreach ($line in $failLines) {
+              $name = $line -replace '^FAIL:\s*', ''
+              Write-Host "::error title=selftest: $name::$name"
+            }
+            $failed = $failLines -join '; '
+            throw "selftest failed: $failed"
           }
           $passed = [regex]::Match($report, '(\d+) passed').Groups[1].Value
           Write-Host "selftest assertions passed: $passed"
