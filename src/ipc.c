@@ -4,6 +4,17 @@
 #include "../include/gui.h"
 #include "../include/logfile.h"
 
+// 双击目录里的程序图标时，系统会拉起**第二个进程**；这个进程才拥有前台权限。
+// 它必须在转发命令之前把前台权限让给已运行实例，否则对方 SetForegroundWindow 会被
+// 系统拒绝，窗口虽然显示出来却压在后台——用户看到的就是“双击了但没反应”。
+static void GrantForegroundTo(HWND target) {
+    DWORD pid = 0;
+    GetWindowThreadProcessId(target, &pid);
+    if (pid != 0) {
+        AllowSetForegroundWindow(pid);
+    }
+}
+
 // WM_COPYDATA 携带的载荷：固定魔数 + 命令字，避免误收其他程序的 COPYDATA。
 #define IPC_MAGIC 0x53544431u // 'STD1'
 
@@ -19,15 +30,9 @@ static HWND FindRunningInstance(void) {
     return FindWindowW(MAIN_WINDOW_CLASS, NULL);
 }
 
-// 唤出主窗口并置前
+// 唤出主窗口并置前：与托盘双击走同一个函数，保证两条入口行为一致
 static void BringMainWindowToFront(void) {
-    HWND h = g_app.hMainWindow ? g_app.hMainWindow : FindWindowW(MAIN_WINDOW_CLASS, NULL);
-    if (!h) return;
-    ShowWindow(h, SW_SHOW);
-    ShowWindow(h, SW_RESTORE);
-    SetForegroundWindow(h);
-    // SetForegroundWindow 在部分场景会被系统忽略，闪烁一下任务栏按钮作为提示
-    FlashWindow(h, TRUE);
+    ShowMainWindowFromTray();
 }
 
 BOOL HandleIpcCopyData(COPYDATASTRUCT* cds) {
@@ -88,6 +93,9 @@ BOOL SendIpcCommand(int cmd) {
     cds.dwData = IPC_MAGIC;
     cds.cbData = (DWORD)sizeof(payload);
     cds.lpData = (void*)&payload;
+
+    // 先把前台权限让给目标进程，再让它自己唤出窗口
+    GrantForegroundTo(target);
 
     // SendMessageTimeout: 目标进程忙时也不无限阻塞
     DWORD_PTR result = 0;

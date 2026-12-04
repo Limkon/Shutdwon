@@ -144,14 +144,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrev, LPWSTR lpCmdLine, int 
         return 1;
     }
     if (GetLastError() == ERROR_ALREADY_EXISTS) {
-        HWND existing_hwnd = FindWindowW(MAIN_WINDOW_CLASS, NULL);
-        if (existing_hwnd) {
-            ShowWindow(existing_hwnd, SW_SHOW);
-            ShowWindow(existing_hwnd, SW_RESTORE);
-            SetWindowPos(existing_hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
-            SetWindowPos(existing_hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
-            SetForegroundWindow(existing_hwnd);
-        }
+        // 走 IPC 让已运行实例自己唤出主窗口：跨进程 SetForegroundWindow 会被系统拒绝，
+        // 由目标进程在自己线程里调用才可靠。无参数的命令行即“唤出”（见 ipc.c）。
+        TryDispatchCommandLine(L"");
         // 走到这里说明窗口尚未创建完成（另一个实例正在启动），直接退出即可
         CloseHandle(g_app.hMutex);
         g_app.hMutex = NULL;

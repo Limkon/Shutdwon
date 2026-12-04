@@ -194,6 +194,21 @@ def main():
     ok &= check("--selftest" in main_c, "selftest reachable from command line")
     ok &= check(main_c.index("--selftest") < main_c.index("TryDispatchCommandLine"),
                 "selftest runs before single-instance forwarding")
+    # --- 双击目录里的 exe 唤出主界面（v1.5.2）---
+    ok &= check("AllowSetForegroundWindow" in sources["src/ipc.c"],
+                "new instance grants foreground rights to the running instance "
+                "(otherwise the window opens behind everything)")
+    ok &= check("ShowMainWindowFromTray" in gui and "ShowMainWindowFromTray" in headers["include/gui.h"],
+                "single show path used by tray / hotkey / IPC")
+    ok &= check(gui.count("ShowMainWindowFromTray()") >= 2,
+                "tray click and tray menu both use the shared show path")
+    ok &= check("HWND_TOPMOST" in gui and "HWND_NOTOPMOST" in gui,
+                "show path re-asserts foreground without leaving the window always-on-top")
+    ok &= check("g_app.nid.hWnd = g_app.hHiddenWindow" in gui,
+                "tray callback is hosted by the always-alive hidden window")
+    ok &= check("SendIpcCommand(IPC_CMD_SHOW)" in sources["src/ipc.c"],
+                "double-click with no switch forwards a show command")
+
     # --- 日志开关（v1.5.1）---
     cfg = sources["src/config.c"]
     ok &= check("enable_log" in cfg and "EnableLog" in cfg, "log switch persisted in config")

@@ -91,7 +91,9 @@ static void CreateTrayIcon() {
 
     memset(&g_app.nid, 0, sizeof(g_app.nid));
     g_app.nid.cbSize = sizeof(NOTIFYICONDATAW);
-    g_app.nid.hWnd = g_app.hMainWindow;
+    // 回调必须在“永远存在且不参与界面模态”的窗口上：
+    // 主窗口会因“隐藏界面/关窗”而消失，用它做宿主会让托盘事件时有时无。
+    g_app.nid.hWnd = g_app.hHiddenWindow ? g_app.hHiddenWindow : g_app.hMainWindow;
     g_app.nid.uID = 1;
     g_app.nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
     g_app.nid.uCallbackMessage = WM_TRAYICON;
@@ -135,6 +137,28 @@ void EnsureTrayIconVisible() {
     }
 }
 
+// 唤出主窗口：显示 -> 还原 -> 置前。
+//
+// 置前这一步不能只靠 SetForegroundWindow：进程刚被用户双击 exe 拉起时，
+// 前台权限属于“新起的那个实例”，本实例已经退到后台，系统会直接拒绝置前，
+// 结果是窗口出现了却压在别的窗口后面。先短暂置顶再取消置顶可以绕过这个限制，
+// 视觉上没有负作用（不改变窗口的 Z 序归属，只是夺一次焦点）。
+void ShowMainWindowFromTray(void) {
+    HWND h = g_app.hMainWindow ? g_app.hMainWindow
+                               : FindWindowW(MAIN_WINDOW_CLASS, NULL);
+    if (!h) return;
+    if (IsIconic(h)) {
+        ShowWindow(h, SW_RESTORE);   // 最小化 -> 还原（含显示）
+    } else if (!IsWindowVisible(h)) {
+        ShowWindow(h, SW_SHOW);      // 隐藏（SW_HIDE）-> 显示
+        // SW_SHOW 不改变最大化状态，但会丢掉焦点，这里补一次还原语义
+        ShowWindow(h, SW_RESTORE);
+    }
+    SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+    SetWindowPos(h, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
+    SetForegroundWindow(h);
+}
+
 static void ShowTrayContextMenu() {
     HMENU hMenu = CreatePopupMenu();
     if (!hMenu) return;
@@ -152,9 +176,12 @@ static void ShowTrayContextMenu() {
 
     POINT pt;
     GetCursorPos(&pt);
-    SetForegroundWindow(g_app.hMainWindow);    // 菜单前必须置前
-    TrackPopupMenu(hMenu, TPM_RIGHTBUTTON, pt.x, pt.y, 0, g_app.hMainWindow, NULL);
-    PostMessage(g_app.hMainWindow, WM_NULL, 0, 0);   // 防菜单卡死（Win7 必需）
+    // 用隐藏窗口做菜单宿主：主窗口隐藏时它是不可见窗口，
+    // 但仍是有效的消息目标，且不会因“主窗口隐藏”而让菜单失去置前状态（点别处不消失）。
+    HWND hOwner = g_app.hHiddenWindow ? g_app.hHiddenWindow : g_app.hMainWindow;
+    SetForegroundWindow(hOwner);    // 菜单前必须置前
+    TrackPopupMenu(hMenu, TPM_RIGHTBUTTON, pt.x, pt.y, 0, hOwner, NULL);
+    PostMessage(hOwner, WM_NULL, 0, 0);   // 防菜单卡死（Win7 必需）
     DestroyMenu(hMenu);
 }
 
@@ -862,9 +889,7 @@ LRESULT CALLBACK MainWindowProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
                     }
                     break;
                 case IDM_TRAY_SHOW_MAIN:
-                    ShowWindow(g_app.hMainWindow, SW_SHOW);
-                    ShowWindow(g_app.hMainWindow, SW_RESTORE);
-                    SetForegroundWindow(g_app.hMainWindow);
+                    ShowMainWindowFromTray();
                     break;
                 case IDM_TRAY_SHUTDOWN_NOW:
                     RunActionManually();
@@ -961,19 +986,6 @@ LRESULT CALLBACK MainWindowProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
                 SetForegroundWindow(hWnd);
             }
             break;
-
-        case WM_TRAYICON: {
-            // 取低 16 位，兼容 Win7 的 v0 回调格式
-            UINT uMsg = LOWORD(lParam);
-            if (uMsg == WM_LBUTTONDBLCLK || uMsg == WM_LBUTTONDOWN || uMsg == NIN_KEYSELECT) {
-                ShowWindow(g_app.hMainWindow, SW_SHOW);
-                ShowWindow(g_app.hMainWindow, SW_RESTORE);
-                SetForegroundWindow(g_app.hMainWindow);
-            } else if (uMsg == WM_RBUTTONUP || uMsg == WM_CONTEXTMENU) {
-                ShowTrayContextMenu();
-            }
-            break;
-        }
 
         case WM_TIMER: {
             if (wParam == IDT_TIMER_UPDATE_STATUS) {
@@ -1092,6 +1104,19 @@ LRESULT CALLBACK HiddenWindowProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPa
         case WM_COPYDATA:
             // 单实例 IPC：由另一个进程实例转发命令行指令
             return HandleIpcCopyData((COPYDATASTRUCT*)lParam) ? TRUE : FALSE;
+
+        case WM_TRAYICON: {
+            // 托盘回调注册在这个隐藏窗口上（见 CreateTrayIcon），
+            // 否则主窗口一隐藏就收不到通知——正是“双击图标没反应”的根因。
+            UINT uMsg = LOWORD(lParam);
+            if (uMsg == WM_LBUTTONDBLCLK || uMsg == WM_LBUTTONDOWN || uMsg == NIN_KEYSELECT) {
+                // 双击/单击/键盘选择都唤出：入口只有一条路径，避免“要双击还是单击”的记忆负担
+                ShowMainWindowFromTray();
+            } else if (uMsg == WM_RBUTTONUP || uMsg == WM_CONTEXTMENU) {
+                ShowTrayContextMenu();
+            }
+            return 0;
+        }
 
         case WM_QUERYENDSESSION:
             return TRUE;
