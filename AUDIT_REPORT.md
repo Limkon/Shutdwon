@@ -564,3 +564,37 @@ MSDN 对 `WritePrivateProfileString` 的返回值写得很明确：
 此前 1.0.0–1.2.1 的全部提交只存在于远端。为避免覆盖远端历史，
 采用 `git reset --soft origin/<branch>` 将本地分支对齐远端后再重新提交，
 未使用任何强制推送。
+
+---
+
+## 15. 1.3.0 配置位置改回便携式（2026-12-04）
+
+### 15.1 变更
+
+按用户要求，取消 `%LOCALAPPDATA%\ShutdownTray` 方案，配置与日志**统一放在主程序同目录**：
+
+| 项目 | 位置 |
+|---|---|
+| 配置 | `<exe目录>\config.ini` |
+| 日志 | `<exe目录>\log.txt`（及轮转文件 `log.txt.old`） |
+| 开机自启 | 仍在 `HKCU\...\Run`（系统机制，无法用文件替代） |
+
+`DetermineConfigPath` 由「环境变量探测 + 旧位置迁移」简化为一次路径拼接：
+
+```c
+swprintf_s(g_app.config_file_path, ARRAYSIZE(g_app.config_file_path),
+           L"%ls\\%ls", exeDir, CONFIG_FILE_BASE_NAME);
+```
+
+### 15.2 取舍说明
+
+- **优点**：便携。整个文件夹可整体拷贝、备份、放入 U 盘；用户能直观看到配置文件；不会出现"设置存在两处、改错地方不生效"的困惑。
+- **代价**：若放在 `Program Files` 等需要管理员权限的目录，保存会失败（返回真实错误码并写 `log.txt`）。这是便携布局的固有约束，已写入 README。
+- 日志随配置同目录，是因为 `InitLog` 由配置路径推导同目录；两者始终一致，不会分叉。
+
+### 15.3 验证
+
+- 冒烟测试新增 4 项断言：`main.c` 不含 `LOCALAPPDATA`、路径由 `exeDir + CONFIG_FILE_BASE_NAME` 组成、
+  `DetermineConfigPath` 内无 `CopyFileW`（不存在跨位置迁移）、配置文件名仍为 `config.ini`
+- 全仓 `grep LOCALAPPDATA` 已清零（源码、资源、文档）
+- PR #1 CI：**success**
