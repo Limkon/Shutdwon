@@ -205,7 +205,7 @@ static HANDLE s_console = INVALID_HANDLE_VALUE;
 static void ConsoleWrite(const char* text) {
     if (s_console == INVALID_HANDLE_VALUE || !text) return;
     DWORD written = 0;
-    ::WriteFile(s_console, text, (DWORD)strlen(text), &written, NULL);
+    WriteFile(s_console, text, (DWORD)strlen(text), &written, NULL);
 }
 
 static void AttachParentConsole(void) {
