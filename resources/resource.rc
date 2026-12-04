@@ -1,6 +1,11 @@
-// resources/resource.rc
+﻿// resources/resource.rc
 #include <windows.h>
 #include "../include/resource.h"
+
+// 源文件为 UTF-8（带 BOM）。显式声明代码页，保证 rc.exe 不会按系统 ANSI 代码页
+// 解释中文字符串（否则界面会出现「å®šæ¶」这类乱码）。
+// 注意：该 pragma 必须出现在所有字符串字面量之前。
+#pragma code_page(65001)
 
 // --- 图标定义 ---
 // 注意: "app.ico" 必须位于与本 .rc 文件相同的目录 (resources/) 中

@@ -159,6 +159,29 @@ def main():
     ok &= check("OnShutdownCountdownElapsed" in ops, "countdown end handled locally for logoff/sleep")
     ok &= check("SetSuspendState" in ops and "ExitWindowsEx" in ops, "logoff/sleep actions implemented")
 
+    # --- 资源编码（防止中文资源表变成乱码）---
+    rc_raw = open(os.path.join(ROOT, "resources", "resource.rc"), "rb").read()
+    ok &= check(rc_raw.startswith(b"\xef\xbb\xbf"),
+                "resource.rc starts with UTF-8 BOM (rc.exe needs it for CJK literals)")
+    ok &= check(b"#pragma code_page(65001)" in rc_raw,
+                "resource.rc declares code_page(65001) before any string literal")
+    bom_idx = rc_raw.find(b"\xef\xbb\xbf")
+    pragma_idx = rc_raw.find(b"#pragma code_page(65001)")
+    first_str_idx = rc_raw.find(b'STRINGTABLE')
+    ok &= check(0 <= pragma_idx < first_str_idx,
+                "code_page pragma appears before STRINGTABLE")
+    # 所有 .rc/.c/.h 都应是合法 UTF-8（混合编码是乱码的常见来源）
+    for rel in ["resources/resource.rc", "CMakeLists.txt"] + SRC_FILES + HEADER_FILES:
+        raw = open(os.path.join(ROOT, rel), "rb").read()
+        try:
+            raw.decode("utf-8")
+            decode_ok = True
+        except UnicodeDecodeError:
+            decode_ok = False
+        ok &= check(decode_ok, f"{rel} is valid UTF-8")
+    cmake_txt = read("CMakeLists.txt")
+    ok &= check('"/utf-8"' in cmake_txt, "MSVC compiles sources as UTF-8")
+
     # --- 1.2.0 热重载与单实例 IPC ---
     ipc_c = sources["src/ipc.c"]
     ok &= check("WM_COPYDATA" in ipc_c and "SendMessageTimeoutW" in ipc_c, "IPC uses WM_COPYDATA with timeout")
