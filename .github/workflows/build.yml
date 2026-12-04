@@ -121,7 +121,6 @@ jobs:
         }
         if (Test-Path build.log) { Copy-Item build.log diag/ -Force }
         if (Test-Path ci-logs) { Copy-Item ci-logs/* diag/ -Force -Recurse }
-        if (Test-Path build/Release/selftest-trace.txt) { Copy-Item build/Release/selftest-trace.txt diag/ -Force }
         git config user.name "ci-diagnostics"
         git config user.email "ci@invalid"
         git checkout -b ci-diagnostics 2>$null

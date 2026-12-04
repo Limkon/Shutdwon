@@ -730,3 +730,61 @@ if (IsWindowVisible(hWnd) && !IsIconic(hWnd)) {
 
 - 冒烟测试新增 2 项断言：切换分支存在、最小化提示必须引用 `FormatHotkey` 动态渲染
 - PR #1 CI：**success**
+
+---
+
+## 19. 1.5.0 内置自检 `--selftest`（2026-12-04）
+
+### 19.1 为什么不用 GUI 自动化
+
+UIAutomation 能覆盖「点按钮」这类交互，但需求里真正容易回归的是**非界面的行为**：
+热键文案是否跟随配置、配置读写是否往返、非法值是否被钳制、字符串资源编码是否正确。
+这些直接用 UIA 测代价高（要处理模态框、时序、焦点），且误报会让人开始忽略红灯。
+
+所以做的是 `ShutdownTray.exe --selftest`：直接调用生产代码，不弹窗、不关机，1 秒内跑完。
+覆盖 5 组共 42 项断言：
+
+| 组 | 覆盖 |
+| --- | --- |
+| `FormatHotkey` | 组合渲染、修饰键顺序稳定（Win/Ctrl/Alt/Shift） |
+| 按键过滤 | 纯修饰键、Esc 不作为主键（Esc 用于取消捕获） |
+| `BuildMinimizeHint` | 三种场景：已注册 / 用户关闭 / 注册失败 |
+| 字符串资源 | 加载成功、中文编码正确、缺失 ID 安全返回 0 |
+| 配置往返 | 14 项读写、二次保存、越界钳制与回退 |
+
+报告写 `<exe目录>\selftest-report.txt`，并同时附着父控制台输出。CI 里断言
+`RESULT: OK` 与断言数 ≥ 30，防止「步骤绿了但自检其实没跑」。
+
+### 19.2 自检抓到的真实 bug：Win 修饰键位置
+
+`FormatHotkey` 原先把 `Win+` 拼在最后，`Win+Shift+F5` 会显示成 `Shift+Win+F5`，
+与 Windows 自身写法不一致。自检首次跑通就报了 `FAIL: FormatHotkey Win+Shift+F5`。
+已改为固定顺序 `Win/Ctrl/Alt/Shift`——这不只是测试对齐，顺序必须与传入位序无关，
+否则同一组合在不同入口可能显示成两种样子。
+
+### 19.3 CI 上的排障记录（值得留档的坑）
+
+自检连续多轮在 CI 失败，且**拿不到任何日志**（job log 与注解 API 都只回一句
+`Process completed with exit code 1`）。最终靠「失败时把文件提交到 `ci-diagnostics` 分支」
+把真相取回来。过程中踩到四个独立的坑，任何一个都足以让排查卡死：
+
+1. **workflow 缺 `permissions: contents: write`**，默认只读 token 让 `git push` 静默失败，
+   诊断分支一直 404。这是「所有回传通道都拿不到东西」的真正原因。
+2. **PowerShell 的 `&` 不等待 `SUBSYSTEM:WINDOWS` 程序**：命令立即返回，报告还没写、
+   `$LASTEXITCODE` 是上一条命令的。必须 `Start-Process -Wait -NoNewWindow -PassThru`
+   再读 `$p.ExitCode`。
+3. **`freopen_s(&f, "CONOUT$", "w", stdout)` 失败会关闭该流**：之后任何 `printf` 都触发
+   CRT 无效参数处理器把进程 fast-fail。改为 `AttachConsole` + `CreateFileW(L"CONOUT$")`
+   + `WriteFile`，完全不碰 CRT 的流。
+4. **`_wfopen_s(..., L"w, ccs=UTF-8")` 打开的流，写第一行就以 `0xC0000409` 终止进程**，
+   报告文件永远只剩 3 字节 BOM（看起来像「文件没写」其实是「写第一行就死」）。
+   报告同样改为 `CreateFileW` + `WriteFile` 写 BOM 与 UTF-8 字节，同时顺带解决了代码页依赖。
+
+另外记一笔：C 源文件里写 `::WriteFile(...)` 是 C++ 语法，MSVC 会以 `error C2143` 报语法错误
+（位置指向 `:`），不要为了「看起来像 Win32 调用」加这个前缀。
+
+### 19.4 验证
+
+- 本地无 MSVC，全部编译与运行验证在 Actions 上完成
+- 自检报告：`42 passed, 0 failed`，`RESULT: OK`
+- PR #1 CI：**success**（35s）
