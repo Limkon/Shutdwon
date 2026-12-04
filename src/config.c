@@ -25,6 +25,15 @@ static BOOL WritePrivateProfileIntW(LPCWSTR lpAppName, LPCWSTR lpKeyName, int iV
     return WritePrivateProfileStringW(lpAppName, lpKeyName, szValue, lpFileName);
 }
 
+static void WritePrivateProfileStrW(LPCWSTR lpAppName, LPCWSTR lpKeyName, LPCWSTR lpValue, LPCWSTR lpFileName) {
+    WritePrivateProfileStringW(lpAppName, lpKeyName, lpValue, lpFileName);
+}
+
+static void ReadPrivateProfileStrW(LPCWSTR lpAppName, LPCWSTR lpKeyName, LPCWSTR lpDefault,
+                                   LPWSTR lpOut, DWORD cchOut, LPCWSTR lpFileName) {
+    GetPrivateProfileStringW(lpAppName, lpKeyName, lpDefault, lpOut, cchOut, lpFileName);
+}
+
 static void ClampConfig(void) {
     if (g_app.config.shutdown_hour < SHUTDOWN_HOUR_MIN) g_app.config.shutdown_hour = SHUTDOWN_HOUR_MIN;
     if (g_app.config.shutdown_hour > SHUTDOWN_HOUR_MAX) g_app.config.shutdown_hour = SHUTDOWN_HOUR_MAX;
@@ -34,6 +43,13 @@ static void ClampConfig(void) {
     if (g_app.config.idle_minutes > IDLE_MINUTES_MAX) g_app.config.idle_minutes = IDLE_MINUTES_MAX;
     if (g_app.config.countdown_seconds < COUNTDOWN_MIN_SECONDS) g_app.config.countdown_seconds = COUNTDOWN_MIN_SECONDS;
     if (g_app.config.countdown_seconds > COUNTDOWN_MAX_SECONDS) g_app.config.countdown_seconds = COUNTDOWN_MAX_SECONDS;
+    if (g_app.config.action < ACT_SHUTDOWN) g_app.config.action = ACT_SHUTDOWN;
+    if (g_app.config.action > ACT_MAX) g_app.config.action = ACT_MAX;
+    // 守卫进程列表：只保留可打印字符，防止 INI 注入异常内容
+    g_app.config.guard_process_list[ARRAYSIZE(g_app.config.guard_process_list) - 1] = L'\0';
+    for (WCHAR* c = g_app.config.guard_process_list; *c; ++c) {
+        if (*c == L'\r' || *c == L'\n' || *c == L'\t' || *c == L'"' || *c == L'\'') *c = L' ';
+    }
 }
 
 static BOOL WriteDefaultConfigFile(const WCHAR* configPath) {
@@ -59,6 +75,11 @@ static BOOL WriteDefaultConfigFile(const WCHAR* configPath) {
     fwprintf(f_create, L"CountdownSeconds=%d\n", g_app.config.countdown_seconds);
     fwprintf(f_create, L"HideMainWindow=%ls\n", g_app.config.hide_main_window ? L"true" : L"false");
     fwprintf(f_create, L"ShowTrayIcon=%ls\n", g_app.config.show_tray_icon ? L"true" : L"false");
+    fwprintf(f_create, L"Action=%d\n", g_app.config.action);
+    fwprintf(f_create, L"GuardSkipFullscreen=%ls\n", g_app.config.guard_skip_fullscreen ? L"true" : L"false");
+    fwprintf(f_create, L"GuardSkipOnBattery=%ls\n", g_app.config.guard_skip_on_battery ? L"true" : L"false");
+    fwprintf(f_create, L"GuardSkipProcess=%ls\n", g_app.config.guard_skip_process ? L"true" : L"false");
+    fwprintf(f_create, L"GuardProcessList=%ls\n", g_app.config.guard_process_list);
     fclose(f_create);
     return TRUE;
 }
@@ -78,6 +99,11 @@ BOOL LoadConfig(const WCHAR* configPath) {
     g_app.config.countdown_seconds = 30;
     g_app.config.hide_main_window = FALSE;
     g_app.config.show_tray_icon = TRUE;
+    g_app.config.action = ACT_SHUTDOWN;
+    g_app.config.guard_skip_fullscreen = TRUE;
+    g_app.config.guard_skip_on_battery = FALSE;
+    g_app.config.guard_skip_process = FALSE;
+    g_app.config.guard_process_list[0] = L'\0';
 
     hFind = FindFirstFileW(configPath, &findData);
     if (hFind == INVALID_HANDLE_VALUE) {
@@ -104,6 +130,12 @@ BOOL LoadConfig(const WCHAR* configPath) {
     g_app.config.countdown_seconds = GetPrivateProfileIntW(CONFIG_SECTION_NAME, L"CountdownSeconds", g_app.config.countdown_seconds, configPath);
     g_app.config.hide_main_window = GetPrivateProfileBoolW(CONFIG_SECTION_NAME, L"HideMainWindow", g_app.config.hide_main_window, configPath);
     g_app.config.show_tray_icon = GetPrivateProfileBoolW(CONFIG_SECTION_NAME, L"ShowTrayIcon", g_app.config.show_tray_icon, configPath);
+    g_app.config.action = GetPrivateProfileIntW(CONFIG_SECTION_NAME, L"Action", g_app.config.action, configPath);
+    g_app.config.guard_skip_fullscreen = GetPrivateProfileBoolW(CONFIG_SECTION_NAME, L"GuardSkipFullscreen", g_app.config.guard_skip_fullscreen, configPath);
+    g_app.config.guard_skip_on_battery = GetPrivateProfileBoolW(CONFIG_SECTION_NAME, L"GuardSkipOnBattery", g_app.config.guard_skip_on_battery, configPath);
+    g_app.config.guard_skip_process = GetPrivateProfileBoolW(CONFIG_SECTION_NAME, L"GuardSkipProcess", g_app.config.guard_skip_process, configPath);
+    ReadPrivateProfileStrW(CONFIG_SECTION_NAME, L"GuardProcessList", L"",
+                           g_app.config.guard_process_list, ARRAYSIZE(g_app.config.guard_process_list), configPath);
 
     ClampConfig();
     return TRUE;
@@ -131,6 +163,11 @@ BOOL SaveConfig(const WCHAR* configPath) {
     ok = ok && WritePrivateProfileIntW(CONFIG_SECTION_NAME, L"CountdownSeconds", g_app.config.countdown_seconds, tmpPath);
     ok = ok && WritePrivateProfileBoolW(CONFIG_SECTION_NAME, L"HideMainWindow", g_app.config.hide_main_window, tmpPath);
     ok = ok && WritePrivateProfileBoolW(CONFIG_SECTION_NAME, L"ShowTrayIcon", g_app.config.show_tray_icon, tmpPath);
+    ok = ok && WritePrivateProfileIntW(CONFIG_SECTION_NAME, L"Action", g_app.config.action, tmpPath);
+    ok = ok && WritePrivateProfileBoolW(CONFIG_SECTION_NAME, L"GuardSkipFullscreen", g_app.config.guard_skip_fullscreen, tmpPath);
+    ok = ok && WritePrivateProfileBoolW(CONFIG_SECTION_NAME, L"GuardSkipOnBattery", g_app.config.guard_skip_on_battery, tmpPath);
+    ok = ok && WritePrivateProfileBoolW(CONFIG_SECTION_NAME, L"GuardSkipProcess", g_app.config.guard_skip_process, tmpPath);
+    ok = ok && WritePrivateProfileStrW(CONFIG_SECTION_NAME, L"GuardProcessList", g_app.config.guard_process_list, tmpPath);
 
     if (!ok || WritePrivateProfileStringW(NULL, NULL, NULL, tmpPath) == 0) {
         DeleteFileW(tmpPath);

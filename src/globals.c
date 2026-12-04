@@ -3,6 +3,7 @@
 // --- Constants Definition ---
 const WCHAR *MAIN_WINDOW_CLASS = L"ShutdownAssistantMainWindowClass";
 const WCHAR *HIDDEN_WINDOW_CLASS = L"ShutdownAssistantHiddenWindowClass";
+const WCHAR *LOG_WINDOW_CLASS = L"ShutdownAssistantLogWindowClass";
 const WCHAR *MUTEX_NAME = L"Local\\ShutdownAssistantMutex";
 const WCHAR *CONFIG_FILE_BASE_NAME = L"config.ini";
 const WCHAR *CONFIG_SECTION_NAME = L"Settings";

@@ -2,6 +2,7 @@
 #include "../include/config.h"
 #include "../include/system_ops.h"
 #include "../include/gui.h"
+#include "../include/logfile.h"
 
 // 启用 ComCtl v6 视觉样式（按钮/编辑框现代主题绘制，边缘更平滑）
 #pragma comment(linker, "\"/manifestdependency:type='win32' \
@@ -164,6 +165,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrev, LPWSTR lpCmdLine, int 
         return 0;
     }
 
+    // 日志与配置同目录，越早初始化越好
+    InitLog(g_app.config_file_path);
+
     // 加载配置
     if (!LoadConfig(g_app.config_file_path)) {
         CloseHandle(g_app.hMutex);
@@ -236,8 +240,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrev, LPWSTR lpCmdLine, int 
 
     // 创建主窗口（固定尺寸，避免布局错位；按 DPI 缩放）
     int dpi = GetSystemDpi();
-    int winW = MulDiv(430, dpi, 96);
-    int winH = MulDiv(430, dpi, 96);
+    // 1.1.0 新增动作/守卫/日志控件后，客户区需要约 520x520，留出标题栏余量
+    int winW = MulDiv(520, dpi, 96);
+    int winH = MulDiv(620, dpi, 96);
     int initialCmdShow = g_app.config.hide_main_window ? SW_HIDE : SW_SHOW;
     g_app.hMainWindow = CreateWindowExW(
         0, MAIN_WINDOW_CLASS, LoadAppString(IDS_APP_TITLE, g_app.windowTitle, ARRAYSIZE(g_app.windowTitle)) ? g_app.windowTitle : L"",
@@ -271,6 +276,10 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrev, LPWSTR lpCmdLine, int 
     }
 
     // 清理资源
+    LogInfo(L"==== exit ====");
+    if (g_app.hLogWindow && IsWindow(g_app.hLogWindow)) {
+        DestroyWindow(g_app.hLogWindow);
+    }
     CleanupTrayIcon();
     if (g_app.hMainWindow && IsWindow(g_app.hMainWindow)) {
         DestroyWindow(g_app.hMainWindow);

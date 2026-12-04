@@ -14,6 +14,8 @@ SRC_FILES = [
     "src/config.c",
     "src/gui.c",
     "src/system_ops.c",
+    "src/guard.c",
+    "src/logfile.c",
 ]
 HEADER_FILES = [
     "include/common.h",
@@ -21,6 +23,8 @@ HEADER_FILES = [
     "include/gui.h",
     "include/resource.h",
     "include/system_ops.h",
+    "include/guard.h",
+    "include/logfile.h",
 ]
 
 
@@ -114,10 +118,17 @@ def main():
     ok &= check(not (ids_defined - ids_in_rc), "every declared IDS_* has a STRINGTABLE entry")
     ok &= check(not (ids_defined - ids_used), "no unused string IDs (dead resources)")
 
+    # IDC_ARROW 等是 Windows 自带的光标 ID，不属于本项目的控件命名空间
+    WIN32_SYSTEM_IDS = {
+        "IDC_ARROW", "IDC_IBEAM", "IDC_WAIT", "IDC_CROSS", "IDC_UPARROW",
+        "IDC_SIZEALL", "IDC_SIZENWSE", "IDC_SIZENESW", "IDC_SIZEWE", "IDC_SIZENS",
+        "IDC_HAND", "IDC_APPSTARTING", "IDC_NO", "IDC_HELP",
+    }
     ctrl_ids = set(re.findall(r"#define\s+(\w+)\s+\d+", resource_h))
     ctrl_used = set()
     for text in list(sources.values()) + list(headers.values()):
         ctrl_used |= set(re.findall(r"\b(ID[CMT]_\w+)\b", text))
+    ctrl_used -= WIN32_SYSTEM_IDS
     ok &= check(not (ctrl_used - ctrl_ids), "every control/timer ID is declared in resource.h")
 
     # --- 回归守卫 ---
@@ -129,6 +140,22 @@ def main():
     ok &= check("MOVEFILE_REPLACE_EXISTING" in sources["src/config.c"], "config saved atomically")
     ok &= check("!g_app.hAppFontIsStock" in gui, "stock font is not deleted")
     ok &= check("ShowResMessage" in main_c, "fatal errors routed through resource strings")
+
+    # --- 1.1.0 新功能守卫 ---
+    guard_c = sources["src/guard.c"]
+    log_c = sources["src/logfile.c"]
+    ok &= check("CheckGuards" in guard_c and "IsForegroundFullscreen" in guard_c,
+                "guard module checks fullscreen/process/battery")
+    ok &= check("CreateToolhelp32Snapshot" in guard_c, "process guard enumerates processes")
+    ok &= check("AutoTriggerAllowed" in gui, "auto triggers are gated by guards")
+    ok &= check(gui.count("AutoTriggerAllowed(IDS_") >= 3, "all three auto triggers are guarded")
+    ok &= check("RunActionManually" in gui and "CheckGuards" not in gui.split("RunActionManually")[1][:400],
+                "manual action bypasses guards")
+    ok &= check("LogInfo" in log_c and "LogWarn" in log_c and "LogError" in log_c, "log levels implemented")
+    ok &= check("LOG_MAX_BYTES" in log_c, "log rotates by size")
+    ok &= check("EnterCriticalSection" in log_c, "log writes are serialized")
+    ok &= check("OnShutdownCountdownElapsed" in ops, "countdown end handled locally for logoff/sleep")
+    ok &= check("SetSuspendState" in ops and "ExitWindowsEx" in ops, "logoff/sleep actions implemented")
 
     # --- 工程化守卫 ---
     for rel in ["scripts/sign.ps1", "scripts/sign.sh", "scripts/bump-version.py",

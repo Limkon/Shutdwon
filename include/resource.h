@@ -25,6 +25,13 @@
 #define IDC_BTN_HIDE_PROGRAM        113
 #define IDC_CHK_SHOW_TRAY_ICON      114
 #define IDC_STATIC_STATUS           115
+#define IDC_CMB_ACTION              116
+#define IDC_CHK_GUARD_FULLSCREEN    117
+#define IDC_CHK_GUARD_BATTERY       118
+#define IDC_CHK_GUARD_PROCESS       119
+#define IDC_EDIT_GUARD_LIST         120
+#define IDC_BTN_VIEW_LOG            121
+#define IDC_LOG_TEXT                122
 
 // Tray Context Menu IDs
 #define IDM_TRAY_SHOW_MAIN          3001
@@ -98,5 +105,38 @@
 #define IDS_BTN_EXIT                1062
 #define IDS_FMT_STATUS_LINES        1063
 #define IDS_LABEL_COLON             1064
+#define IDS_LABEL_ACTION            1065
+#define IDS_ACTION_SHUTDOWN         1066
+#define IDS_ACTION_RESTART          1067
+#define IDS_ACTION_LOGOFF           1068
+#define IDS_ACTION_SLEEP            1069
+#define IDS_LABEL_GUARD_FULLSCREEN  1070
+#define IDS_LABEL_GUARD_BATTERY     1071
+#define IDS_LABEL_GUARD_PROCESS     1072
+#define IDS_BTN_VIEW_LOG            1073
+#define IDS_TITLE_LOG               1074
+#define IDS_MSG_LOG_EMPTY           1075
+#define IDS_GUARD_FULLSCREEN        1076
+#define IDS_GUARD_PROCESS           1077
+#define IDS_GUARD_BATTERY           1078
+#define IDS_FMT_GUARD_SKIPPED       1079
+#define IDS_TRIGGER_TIMED           1081
+#define IDS_TRIGGER_IDLE            1082
+#define IDS_LOG_LEVEL_INFO          1084
+#define IDS_LOG_LEVEL_WARN          1085
+#define IDS_LOG_LEVEL_ERROR         1086
+#define IDS_ACTION_LOGOFF_DONE      1087
+#define IDS_ACTION_LOGOFF_FAIL      1088
+#define IDS_ACTION_SLEEP_DONE       1089
+#define IDS_ACTION_SLEEP_FAIL       1090
+#define IDS_FMT_LOG_GUARD           1091
+#define IDS_FMT_LOG_SCHEDULE        1092
+#define IDS_FMT_LOG_SCHEDULE_FAIL   1093
+#define IDS_FMT_LOG_CANCEL          1094
+#define IDS_FMT_LOG_TOO_LONG        1095
+#define IDS_LOG_START               1096
+#define IDS_LOG_LOCAL_TIMER         1097
+#define IDS_LOG_SYSTEM_TIMER        1098
+#define IDS_GUARD_SEPARATOR         1099
 
 #endif // RESOURCE_H

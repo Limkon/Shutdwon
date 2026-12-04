@@ -22,6 +22,8 @@ set(SOURCES
     src/config.c
     src/gui.c
     src/system_ops.c
+    src/guard.c
+    src/logfile.c
 )
 
 # 资源文件

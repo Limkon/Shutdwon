@@ -1,4 +1,5 @@
 #include "../include/system_ops.h"
+#include "../include/logfile.h"
 #include <stdio.h>
 
 // GetLastInputInfo 状态已收敛到 g_app（见 common.h AppContext）
@@ -31,16 +32,16 @@ static BOOL EnableShutdownPrivilege() {
     return result;
 }
 
-// 尝试使用原生 API 关机
-static BOOL TryShutdownAPI(UINT countdown) {
+// 尝试使用原生 API 关机/重启
+static BOOL TryShutdownAPI(UINT countdown, BOOL reboot) {
     if (!EnableShutdownPrivilege()) {
         return FALSE; // 权限不足（未提权），放弃 API 方案
     }
 
-    // 参数: 机器名(NULL为本机), 提示消息, 倒计时秒数, 强制关闭应用, 关机后重启(FALSE), 原因代码
+    // 参数: 机器名(NULL为本机), 提示消息, 倒计时秒数, 强制关闭应用, 关机后重启, 原因代码
     WCHAR reason[256];
     LoadAppString(IDS_MSG_SHUTDOWN_REASON, reason, ARRAYSIZE(reason));
-    if (InitiateSystemShutdownExW(NULL, reason, countdown, TRUE, FALSE,
+    if (InitiateSystemShutdownExW(NULL, reason, countdown, TRUE, reboot,
                                   SHTDN_REASON_MAJOR_APPLICATION | SHTDN_REASON_MINOR_OTHER | SHTDN_REASON_FLAG_PLANNED)) {
         return TRUE;
     }
@@ -197,6 +198,35 @@ BOOL SetAutorun(BOOL enable) {
 }
 
 // --- Shutdown Functions ---
+// 立即执行不可延迟的动作（注销 / 睡眠）：这两类没有系统级倒计时接口，
+// 由本程序自己的定时器在倒计时结束时调用。
+static void ExecuteImmediateAction(int action) {
+    switch (action) {
+        case ACT_LOGOFF: {
+            WCHAR ok[64], failFmt[128];
+            LoadAppString(IDS_ACTION_LOGOFF_DONE, ok, ARRAYSIZE(ok));
+            LoadAppString(IDS_ACTION_LOGOFF_FAIL, failFmt, ARRAYSIZE(failFmt));
+            LogInfo(L"%ls", ok);
+            if (!ExitWindowsEx(EWX_LOGOFF | EWX_FORCEIFHUNG, 0)) {
+                LogError(failFmt, GetLastError());
+            }
+            break;
+        }
+        case ACT_SLEEP: {
+            WCHAR ok[64], failFmt[128];
+            LoadAppString(IDS_ACTION_SLEEP_DONE, ok, ARRAYSIZE(ok));
+            LoadAppString(IDS_ACTION_SLEEP_FAIL, failFmt, ARRAYSIZE(failFmt));
+            LogInfo(L"%ls", ok);
+            if (!SetSuspendState(FALSE, FALSE, FALSE)) {
+                LogError(failFmt, GetLastError());
+            }
+            break;
+        }
+        default:
+            break;
+    }
+}
+
 void StartShutdownProcess(UINT countdown) {
     if (g_app.is_shutdown_pending) {
         return;
@@ -206,32 +236,83 @@ void StartShutdownProcess(UINT countdown) {
         countdown = (UINT)COUNTDOWN_MAX_SECONDS;
     }
     if (countdown == 0) {
-        countdown = 1;   // SetTimer 间隔不能为 0；系统侧 -t 0 仍立即关机
+        countdown = 1;   // SetTimer 间隔不能为 0；系统侧 -t 0 仍立即执行
     }
-    g_app.is_shutdown_pending = TRUE;
 
+    int action = g_app.config.action;
+    if (action < ACT_SHUTDOWN || action > ACT_MAX) {
+        action = ACT_SHUTDOWN;
+    }
+
+    if (action == ACT_LOGOFF || action == ACT_SLEEP) {
+        // 本地倒计时 + 到点自行执行
+        g_app.is_shutdown_pending = TRUE;
+        g_app.self_execute_action = action;
+        {
+            WCHAR fmt[128], how[64];
+            LoadAppString(IDS_FMT_LOG_SCHEDULE, fmt, ARRAYSIZE(fmt));
+            LoadAppString(IDS_LOG_LOCAL_TIMER, how, ARRAYSIZE(how));
+            LogInfo(fmt, action, countdown, how);
+        }
+        SetTimer(g_app.hHiddenWindow, IDT_TIMER_SHUTDOWN_COUNTDOWN, countdown * 1000, NULL);
+        return;
+    }
+
+    g_app.is_shutdown_pending = TRUE;
+    g_app.self_execute_action = -1;
+
+    BOOL reboot = (action == ACT_RESTART);
     BOOL success = FALSE;
 
     // 方案 1：尝试原生 API 方案（自带系统倒计时与取消功能）
-    success = TryShutdownAPI(countdown);
+    success = TryShutdownAPI(countdown, reboot);
 
     // 方案 2：若原生 API 失败（如无特权），回退到命令行方案
     if (!success) {
         WCHAR args[32];
-        swprintf_s(args, ARRAYSIZE(args), L"-s -t %u", countdown);
+        swprintf_s(args, ARRAYSIZE(args), L"%ls -t %u", reboot ? L"-r" : L"-s", countdown);
         success = RunShutdownCommand(args, TRUE);
     }
 
     if (!success) {
+        {
+            WCHAR fmt[128];
+            LoadAppString(IDS_FMT_LOG_SCHEDULE_FAIL, fmt, ARRAYSIZE(fmt));
+            LogError(fmt, action);
+        }
         g_app.is_shutdown_pending = FALSE;
         return;
+    }
+
+    {
+        WCHAR fmt[128], how[64];
+        LoadAppString(IDS_FMT_LOG_SCHEDULE, fmt, ARRAYSIZE(fmt));
+        LoadAppString(IDS_LOG_SYSTEM_TIMER, how, ARRAYSIZE(how));
+        LogInfo(fmt, action, countdown, how);
     }
 
     // 设置本地倒计时定时器，到点后清理状态（countdown 已钳制，乘 1000 不会溢出）
     SetTimer(g_app.hHiddenWindow, IDT_TIMER_SHUTDOWN_COUNTDOWN, countdown * 1000, NULL);
 }
 
+// 倒计时归零时由隐藏窗口调用：执行本地动作并清理状态
+void OnShutdownCountdownElapsed(void) {
+    int action = g_app.self_execute_action;
+    g_app.self_execute_action = -1;
+
+    if (action == ACT_LOGOFF || action == ACT_SLEEP) {
+        ExecuteImmediateAction(action);
+    }
+    g_app.is_shutdown_pending = FALSE;
+}
+
 void CancelShutdownProcess() {
+    if (g_app.is_shutdown_pending) {
+        WCHAR fmt[96];
+        LoadAppString(IDS_FMT_LOG_CANCEL, fmt, ARRAYSIZE(fmt));
+        LogInfo(fmt, g_app.self_execute_action);
+    }
+    g_app.self_execute_action = -1;
     // 无论当前走的是哪个方案，都尝试取消（幂等，失败静默忽略）
     // 尝试原生取消
     if (!TryAbortShutdownAPI()) {

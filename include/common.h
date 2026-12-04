@@ -19,11 +19,19 @@
 // --- Constants ---
 extern const WCHAR *MAIN_WINDOW_CLASS;
 extern const WCHAR *HIDDEN_WINDOW_CLASS;
+extern const WCHAR *LOG_WINDOW_CLASS;
 extern const WCHAR *MUTEX_NAME;
 extern const WCHAR *CONFIG_FILE_BASE_NAME;
 extern const WCHAR *CONFIG_SECTION_NAME;
 
 // --- Types ---
+// 触发后执行的动作
+#define ACT_SHUTDOWN 0 // 关机
+#define ACT_RESTART  1 // 重启
+#define ACT_LOGOFF   2 // 注销
+#define ACT_SLEEP    3 // 睡眠
+#define ACT_MAX      3
+
 typedef struct {
     BOOL enable_autorun;
     BOOL enable_timed_shutdown;
@@ -34,6 +42,12 @@ typedef struct {
     int countdown_seconds;
     BOOL hide_main_window;
     BOOL show_tray_icon;
+    // 1.1.0 新增
+    int action;                        // ACT_*：自动触发时执行的动作
+    BOOL guard_skip_fullscreen;        // 前台全屏时跳过自动执行
+    BOOL guard_skip_on_battery;        // 电池供电时跳过自动执行
+    BOOL guard_skip_process;           // 指定进程运行中时跳过
+    WCHAR guard_process_list[256];     // 逗号分隔的进程名列表
 } AppConfig;
 
 // --- Application Context ---
@@ -63,6 +77,9 @@ typedef struct {
     PFN_GetLastInputInfo pfnGetLastInputInfo;
     // 本地化窗口标题缓冲（生命周期与进程一致）
     WCHAR windowTitle[128];
+    // 由本地定时器自行执行的动作（注销/睡眠无法交给系统倒计时）
+    int self_execute_action;
+    HWND hLogWindow;
 } AppContext;
 
 extern AppContext g_app;
@@ -87,5 +104,10 @@ int LoadAppString(int id, WCHAR* buf, int cch);
 #define SHUTDOWN_HOUR_MAX 23
 #define SHUTDOWN_MINUTE_MIN 0
 #define SHUTDOWN_MINUTE_MAX 59
+
+// --- 日志 ---
+#define LOG_FILE_NAME   L"log.txt"
+#define LOG_MAX_BYTES   (256 * 1024)   // 超过后轮转为 log.txt.old
+#define LOG_SHOW_LINES  200            // “查看日志”窗口展示的最大行数
 
 #endif // COMMON_H
