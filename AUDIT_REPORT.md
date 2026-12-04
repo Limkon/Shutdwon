@@ -844,4 +844,5 @@ EnableLog=false
 ### 20.5 验证
 
 - 自检：`53 passed, 0 failed`，`RESULT: OK`
-- PR #1 CI：**success**（31s）
+- PR #1 CI：**success**（31s，39s 复跑）
+- 已发布 `v1.5.1`，`ShutdownTray-v1.5.1.zip` 41,530 B
