@@ -77,7 +77,12 @@ ShutdownTray.exe --reload            # 重新加载 config.ini
 ShutdownTray.exe --quit              # 退出正在运行的实例
 ShutdownTray.exe --help              # 帮助
 ShutdownTray.exe --version           # 版本号
+ShutdownTray.exe --selftest          # 内置自检（不弹窗、不改配置、不关机）
 ```
+
+`--selftest` 直接调用生产代码，跑热键渲染、按键过滤、最小化提示、字符串资源与配置往返
+共 42 项断言，1 秒内结束：退出码 `0` 表示全部通过，`1` 表示有失败，`2` 表示自检自身异常。
+结果同时打印到控制台并写入 exe 同目录的 `selftest-report.txt`，报障时把它贴上来即可。
 
 适合做快捷方式、计划任务或批处理：例如“下班前一键取消关机”就挂 `--cancel`。
 
@@ -164,6 +169,8 @@ git tag v1.0.1 && git push origin v1.0.1
 
 ```powershell
 python tests/smoke_test.py build/Release/ShutdownTray.exe
+python tests/verify_resources.py build/Release/ShutdownTray.exe   # 资源编码
+build\Release\ShutdownTray.exe --selftest                          # 内置自检
 ```
 
 冒烟测试检查：文件布局、括号/大括号平衡、全局状态是否收敛到 `g_app`、
