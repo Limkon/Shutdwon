@@ -38,8 +38,35 @@ cd build && cpack -G ZIP
 2. 点击“保存设置”应用；“立即关机”使用当前编辑框的倒计时秒数。
 3. 关闭主窗口会最小化到托盘；右键托盘可取消倒计时或退出。
 4. 命令行：`ShutdownTray.exe --help` / `--version`。
+5. 手工改完 `config.ini` 保存后，**5 秒内自动生效**，不需要重启程序。
 
 > 注意：关闭“显示托盘图标”时请勿同时开启“启动时隐藏界面”，否则程序无入口（已做校验拦截）。
+
+## 命令行与单实例控制
+
+程序已在运行时，任何命令都会通过 `WM_COPYDATA` 转发给**已运行实例**，随后自身立即退出：
+
+```powershell
+ShutdownTray.exe                     # 唤出已运行实例（等同于双击图标）
+ShutdownTray.exe --show              # 同上
+ShutdownTray.exe --cancel            # 取消已安排的关机/重启/注销/睡眠
+ShutdownTray.exe --shutdown          # 立即按当前配置执行（--now 等价）
+ShutdownTray.exe --reload            # 重新加载 config.ini
+ShutdownTray.exe --quit              # 退出正在运行的实例
+ShutdownTray.exe --help              # 帮助
+ShutdownTray.exe --version           # 版本号
+```
+
+适合做快捷方式、计划任务或批处理：例如“下班前一键取消关机”就挂 `--cancel`。
+
+实现要点：载荷带固定魔数校验（防止误收其他程序的 `WM_COPYDATA`），
+发送端用 `SendMessageTimeout(..., 3000ms)` 避免目标忙时卡死。
+
+## 配置热重载
+
+程序每 5 秒比对 `config.ini` 的最后写入时间，发现外部修改就自动重载并刷新界面与定时器。
+自己保存配置时会先刷新记录的时间戳，因此不会出现“保存后误判为外部修改”的抖动。
+重载时会按新的时间设置重算“今天是否已执行”，避免刷新配置导致当天重复关机或漏关机。
 
 ## 守卫条件（防误关机）
 

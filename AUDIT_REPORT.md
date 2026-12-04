@@ -403,3 +403,48 @@ MessageBoxW(NULL, msg, L"权限不足", ...);
 新增 11 项断言：守卫模块存在性与三个判定来源、三处自动触发均经过 `AutoTriggerAllowed`、
 手动执行绕过守卫、日志分级/轮转/串行化、注销睡眠动作实现、版本号 CMake 与 rc 一致性。
 当前 `RESULT: OK`（共 60+ 项检查）。
+
+---
+
+## 12. 1.2.0 集成能力记录（2026-12-04）
+
+### 12.1 单实例 IPC
+
+新增 `src/ipc.c`，用 `WM_COPYDATA` 把命令转发给已运行实例：
+
+| 命令 | 行为 |
+|---|---|
+| （无参数）/ `--show` | 唤出并置前主窗口 |
+| `--cancel` | 取消已安排的动作（关机/重启/注销/睡眠） |
+| `--shutdown` / `--now` | 立即按当前配置执行 |
+| `--reload` | 重新加载 `config.ini` |
+| `--quit` | 退出运行中的实例 |
+
+设计要点：
+
+- 载荷结构体含固定魔数 `IPC_MAGIC`，`HandleIpcCopyData` 先校验 `dwData` 与 `cbData` 再处理，
+  避免误收其他程序的 `WM_COPYDATA`；
+- 接收端是**隐藏窗口**（程序锚点，启动后始终存在），而非主窗口（可能被销毁重建）；
+- 发送端用 `SendMessageTimeoutW(..., SMTO_ABORTIFHUNG, 3000ms)`，目标进程无响应时不会卡住 shell 脚本；
+- 转发发生在创建任何窗口之前，因此第二个进程不会闪一下窗口再退出；
+- 互斥量已存在但窗口尚未创建（另一个实例正在启动）时走兜底分支直接退出。
+
+### 12.2 配置热重载
+
+- `config.c` 记录 `config.ini` 的 `ftLastWriteTime`（`RememberConfigTimestamp`），
+  `IsConfigChangedOnDisk` 用 `CompareFileTime` 比对；
+- 隐藏窗口 `IDT_TIMER_WATCH_CONFIG`（5 秒）触发检测，变化则 `ReloadConfigFromDisk()`；
+- `SaveConfig` 写完后刷新时间戳，避免自身写入被下一轮判定为“外部修改”导致重复重载；
+- 重载时重算 `shutdown_executed_today`（`now >= sched`），防止刷新配置造成当天重复执行或漏执行；
+- 重载路径统一走 `LoadConfig → SetAutorun → 托盘显隐 → ApplyConfigToGUI → SetShutdownTimers → UpdateStatusText`，
+  与保存路径保持一致，避免两条路径行为漂移。
+
+### 12.3 接口调整
+
+`UpdateStatusText()` 由 `static` 提升为公开 API（`include/gui.h`），使 IPC 取消后能立即刷新状态栏文本。
+
+### 12.4 验证
+
+- PR #1 CI（MSVC 编译 + 冒烟测试）：**success**，一次编译通过，无告警；
+- 冒烟测试新增 9 项断言（IPC 机制、魔数校验、命令行映射、时间戳跟踪、监视定时器、重载可达性），
+  当前 `RESULT: OK`。

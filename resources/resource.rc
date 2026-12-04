@@ -10,7 +10,7 @@ IDI_APPICON ICON "app.ico"
 STRINGTABLE
 BEGIN
     IDS_APP_TITLE               "定时闲置关机助手"
-    IDS_APP_VERSION             "定时闲置关机助手 v1.1.0"
+    IDS_APP_VERSION             "定时闲置关机助手 v1.2.0"
     IDS_TRAY_SHOW_MAIN          "显示主界面"
     IDS_TRAY_SHUTDOWN_NOW       "立即执行"
     IDS_TRAY_CANCEL             "取消倒计时"
@@ -111,8 +111,8 @@ END
 
 // --- 版本信息 ---
 VS_VERSION_INFO VERSIONINFO
-FILEVERSION     1,1,0,0
-PRODUCTVERSION  1,1,0,0
+FILEVERSION     1,2,0,0
+PRODUCTVERSION  1,2,0,0
 FILEFLAGSMASK   0x3fL
 FILEFLAGS       0x0L
 FILEOS          VOS_NT_WINDOWS32
@@ -125,11 +125,11 @@ BEGIN
         BEGIN
             VALUE "CompanyName",      "MyCompany"
             VALUE "FileDescription",  "定时闲置关机助手"
-            VALUE "FileVersion",      "1.1.0.0"
+            VALUE "FileVersion",      "1.2.0.0"
             VALUE "InternalName",     "ShutdownTray"
             VALUE "OriginalFilename", "ShutdownTray.exe"
             VALUE "ProductName",      "Shutdown Assistant"
-            VALUE "ProductVersion",   "1.1.0.0"
+            VALUE "ProductVersion",   "1.2.0.0"
         END
     END
     BLOCK "VarFileInfo"
