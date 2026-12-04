@@ -61,7 +61,9 @@ jobs:
         $p = Start-Process -FilePath ./build/Release/ShutdownTray.exe -ArgumentList '--selftest' `
                            -NoNewWindow -Wait -PassThru
         $selftestExit = $p.ExitCode
-        Write-Host "selftest process exit code: $selftestExit"
+        # 十六进制更直观：0xC0000409 = stack buffer overrun/fast-fail，0xC0000005 = AV
+        "selftest exit: $selftestExit (0x{0:X8})" -f $selftestExit | Tee-Object ci-logs/selftest.log
+        { Write-Host "selftest process exit code: $selftestExit" } | Tee-Object ci-logs/selftest.log -Append
         if (Test-Path build/Release/selftest-report.txt) {
           Write-Host "report size: $((Get-Item build/Release/selftest-report.txt).Length) bytes"
           Write-Host "=== report head ==="
@@ -119,6 +121,7 @@ jobs:
         }
         if (Test-Path build.log) { Copy-Item build.log diag/ -Force }
         if (Test-Path ci-logs) { Copy-Item ci-logs/* diag/ -Force -Recurse }
+        if (Test-Path build/Release/selftest-trace.txt) { Copy-Item build/Release/selftest-trace.txt diag/ -Force }
         git config user.name "ci-diagnostics"
         git config user.email "ci@invalid"
         git checkout -b ci-diagnostics 2>$null

@@ -12,6 +12,21 @@ static int s_fail = 0;
 static void Report(const char* fmt, ...);
 static void ConsoleWrite(const char* text);
 
+// 崩溃定位用：用裸 Win32 写 exe 同目录的 selftest-trace.txt，
+// 不经过 CRT 流，进程被 fast-fail 终止时已写的行一定在磁盘上。
+static WCHAR s_tracePath[MAX_PATH];
+
+static void Trace(const char* msg) {
+    if (!s_tracePath[0]) return;
+    HANDLE h = CreateFileW(s_tracePath, FILE_APPEND_DATA, FILE_SHARE_READ,
+                           NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE) return;
+    DWORD written = 0;
+    WriteFile(h, msg, (DWORD)strlen(msg), &written, NULL);
+    WriteFile(h, "\r\n", 2, &written, NULL);
+    CloseHandle(h);
+}
+
 static void Check(BOOL cond, const char* name) {
     if (cond) {
         s_pass++;
@@ -240,6 +255,17 @@ static void Report(const char* fmt, ...) {
 }
 
 int RunSelfTest(void) {
+    WCHAR selfPath[MAX_PATH];
+    if (GetModuleFileNameW(NULL, selfPath, MAX_PATH) > 0) {
+        WCHAR* s = wcsrchr(selfPath, L'\\');
+        if (s) {
+            *(s + 1) = L'\0';
+            swprintf_s(s_tracePath, ARRAYSIZE(s_tracePath), L"%lsselftest-trace.txt", selfPath);
+            DeleteFileW(s_tracePath);
+        }
+    }
+    Trace("enter RunSelfTest");
+
     // 报告写到 exe 同目录，便于 CI 作为产物收集
     WCHAR exePath[MAX_PATH];
     if (GetModuleFileNameW(NULL, exePath, MAX_PATH) > 0) {
@@ -257,12 +283,23 @@ int RunSelfTest(void) {
     Report("=== ShutdownTray self test ===\n");
     AttachParentConsole();
 
+    Trace("before hotkey formatting");
     TestHotkeyFormatting();
+    Trace("after hotkey formatting");
+    Trace("before key filtering");
     TestKeyFiltering();
+    Trace("after key filtering");
+    Trace("before minimize hint");
     TestMinimizeHint();
+    Trace("after minimize hint");
+    Trace("before string resources");
     TestStringResources();
+    Trace("after string resources");
+    Trace("before config round trip");
     TestConfigRoundTrip();
+    Trace("after config round trip");
 
+    Trace("all groups done");
     Report("--- %d passed, %d failed ---\n", s_pass, s_fail);
     Report("RESULT: %s\n", s_fail == 0 ? "OK" : "FAILED");
 
