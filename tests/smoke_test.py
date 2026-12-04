@@ -177,6 +177,11 @@ def main():
                 and "MOD_CONTROL | MOD_ALT, 'Q'" not in gui,
                 "no hard-coded hotkey registration left in gui.c")
     ok &= check("ApplyHotkeyFromConfig(hWnd)" in gui, "hotkey applied from config at window creation")
+    # 热键语义：切换显隐，且提示文案必须按当前组合动态生成
+    ok &= check("IsWindowVisible(hWnd) && !IsIconic(hWnd)" in gui,
+                "hotkey toggles visibility (show when hidden, hide when shown)")
+    ok &= check("IDS_FMT_MSG_MINIMIZED_HOTKEY" in gui and "FormatHotkey" in gui,
+                "minimize hint renders the actual configured hotkey, not a hard-coded one")
 
     # --- 托盘 / 隐藏界面 联动（v1.3.1 回归）---
     # 旧实现：取消托盘时直接把勾选改回 CHECKED，用户感觉“点不动”

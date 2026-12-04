@@ -15,7 +15,7 @@ IDI_APPICON ICON "app.ico"
 STRINGTABLE
 BEGIN
     IDS_APP_TITLE               "定时闲置关机助手"
-    IDS_APP_VERSION             "定时闲置关机助手 v1.4.0"
+    IDS_APP_VERSION             "定时闲置关机助手 v1.4.1"
     IDS_TRAY_SHOW_MAIN          "显示主界面"
     IDS_TRAY_SHUTDOWN_NOW       "立即执行"
     IDS_TRAY_CANCEL             "取消倒计时"
@@ -48,10 +48,11 @@ BEGIN
     IDS_MSG_AUTORUN_FAIL        "自启设置写入注册表失败，请检查权限后重试。"
     IDS_TITLE_WARNING           "警告"
     IDS_MSG_SAVED               "设置已保存并应用！"
-    IDS_MSG_MINIMIZED           "程序已最小化到托盘后台运行。\n如需退出，请右键托盘图标选择“退出程序”，或按 Ctrl+Alt+Q 唤出主窗口。"
+    IDS_FMT_MSG_MINIMIZED_HOTKEY "程序已最小化到托盘后台运行。\n如需退出，请右键托盘图标选择“退出程序”，或按 %ls 唤出主窗口。"
+    IDS_MSG_MINIMIZED_NO_HOTKEY  "程序已最小化到托盘后台运行。\n如需退出，请右键托盘图标选择“退出程序”。\n（未启用唤出热键，可从托盘菜单重新打开主界面）"
     IDS_MSG_UNHANDLED           "程序发生未预期的错误，即将退出。\n如问题持续出现，请联系开发者并提供复现步骤。"
     IDS_TITLE_ERROR             "程序错误"
-    IDS_HELP_TEXT               "定时闲置关机助手\n\n用法：ShutdownTray.exe [选项]\n\n  --help       显示本帮助\n  --version    显示版本号\n  --show       唤出已运行的实例（默认行为）\n  --cancel     取消已安排的关机/重启/注销/睡眠\n  --shutdown   立即按当前配置执行（--now 等价）\n  --reload     重新加载 config.ini（手工改配置后无需重启）\n  --quit       退出正在运行的实例\n\n以上开关在程序已运行时通过单实例通道生效。\n\n唤出热键：默认 Ctrl+Alt+Q（可在界面自定义或关闭）\n配置文件：主程序同目录的 config.ini"
+    IDS_HELP_TEXT               "定时闲置关机助手\n\n用法：ShutdownTray.exe [选项]\n\n  --help       显示本帮助\n  --version    显示版本号\n  --show       唤出已运行的实例（默认行为）\n  --cancel     取消已安排的关机/重启/注销/睡眠\n  --shutdown   立即按当前配置执行（--now 等价）\n  --reload     重新加载 config.ini（手工改配置后无需重启）\n  --quit       退出正在运行的实例\n\n以上开关在程序已运行时通过单实例通道生效。\n\n显示/隐藏热键：默认 Ctrl+Alt+Q，按一下呼出、再按一下隐藏（可在界面自定义或关闭）\n配置文件：主程序同目录的 config.ini"
     IDS_TITLE_HELP              "帮助"
     IDS_TITLE_ABOUT             "关于"
     IDS_ERR_NO_PATH             "致命错误：无法确定程序路径！请将程序放置在有效位置。"
@@ -112,7 +113,7 @@ BEGIN
     IDS_LOG_LOCAL_TIMER         "本地定时器执行"
     IDS_LOG_SYSTEM_TIMER        "系统倒计时"
     IDS_GUARD_SEPARATOR         "、"
-    IDS_LABEL_HOTKEY            "唤出热键:"
+    IDS_LABEL_HOTKEY            "显示/隐藏热键:"
     IDS_BTN_HOTKEY_CAPTURE      "点击设置"
     IDS_BTN_HOTKEY_CANCEL       "请按下新组合（Esc 取消）"
     IDS_HOTKEY_DISABLED         "未启用"
@@ -123,8 +124,8 @@ END
 
 // --- 版本信息 ---
 VS_VERSION_INFO VERSIONINFO
-FILEVERSION     1,4,0,0
-PRODUCTVERSION  1,4,0,0
+FILEVERSION     1,4,1,0
+PRODUCTVERSION  1,4,1,0
 FILEFLAGSMASK   0x3fL
 FILEFLAGS       0x0L
 FILEOS          VOS_NT_WINDOWS32
@@ -137,11 +138,11 @@ BEGIN
         BEGIN
             VALUE "CompanyName",      "MyCompany"
             VALUE "FileDescription",  "定时闲置关机助手"
-            VALUE "FileVersion",      "1.4.0.0"
+            VALUE "FileVersion",      "1.4.1.0"
             VALUE "InternalName",     "ShutdownTray"
             VALUE "OriginalFilename", "ShutdownTray.exe"
             VALUE "ProductName",      "Shutdown Assistant"
-            VALUE "ProductVersion",   "1.4.0.0"
+            VALUE "ProductVersion",   "1.4.1.0"
         END
     END
     BLOCK "VarFileInfo"

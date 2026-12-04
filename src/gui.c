@@ -917,8 +917,11 @@ LRESULT CALLBACK MainWindowProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
             break;
 
         case WM_HOTKEY:
-            // 本程序只占用一个热键，直接响应（具体 ID 由 hotkey.c 管理）
-            if (TRUE) {
+            // 本程序只占用一个热键（具体 ID 由 hotkey.c 管理）。
+            // 语义为“切换”：主窗口可见时按下隐藏，隐藏/最小化时按下呼出。
+            if (IsWindowVisible(hWnd) && !IsIconic(hWnd)) {
+                ShowWindow(hWnd, SW_HIDE);
+            } else {
                 ShowWindow(hWnd, SW_SHOW);
                 ShowWindow(hWnd, SW_RESTORE);
                 SetForegroundWindow(hWnd);
@@ -955,7 +958,19 @@ LRESULT CALLBACK MainWindowProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
         case WM_CLOSE:
             if (!g_app.closeHintShown) {
                 g_app.closeHintShown = TRUE;
-                ShowResMessage(hWnd, IDS_MSG_MINIMIZED, IDS_TITLE_HINT, MB_OK | MB_ICONINFORMATION | MB_TOPMOST);
+                WCHAR msg[512];
+                WCHAR title[64];
+                LoadAppString(IDS_TITLE_HINT, title, ARRAYSIZE(title));
+                if (g_app.config.enable_hotkey && g_app.hotkey_registered) {
+                    WCHAR combo[64];
+                    WCHAR fmt[512];
+                    FormatHotkey(g_app.config.hotkey_modifiers, g_app.config.hotkey_vk, combo, ARRAYSIZE(combo));
+                    LoadAppString(IDS_FMT_MSG_MINIMIZED_HOTKEY, fmt, ARRAYSIZE(fmt));
+                    swprintf_s(msg, ARRAYSIZE(msg), fmt, combo);
+                } else {
+                    LoadAppString(IDS_MSG_MINIMIZED_NO_HOTKEY, msg, ARRAYSIZE(msg));
+                }
+                MessageBoxW(hWnd, msg, title, MB_OK | MB_ICONINFORMATION | MB_TOPMOST);
             }
             ShowWindow(hWnd, SW_HIDE);   // 总是隐藏后台
             return 0;   // 阻止 DefWindowProcW 默认 DestroyWindow，程序继续后台运行

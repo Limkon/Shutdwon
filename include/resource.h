@@ -77,7 +77,8 @@
 #define IDS_MSG_AUTORUN_FAIL        1031
 #define IDS_TITLE_WARNING           1032
 #define IDS_MSG_SAVED               1033
-#define IDS_MSG_MINIMIZED           1034
+#define IDS_FMT_MSG_MINIMIZED_HOTKEY 1108
+#define IDS_MSG_MINIMIZED_NO_HOTKEY 1109
 #define IDS_MSG_UNHANDLED           1035
 #define IDS_TITLE_ERROR             1036
 #define IDS_HELP_TEXT               1037
