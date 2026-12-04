@@ -58,7 +58,8 @@ static void ShowResMessage(HWND owner, int msgId, int titleId, UINT flags) {
     MessageBoxW(owner, msg, title, flags);
 }
 
-static LONG CALLBACK UnhandledExceptionFilter(EXCEPTION_POINTERS* p) {
+// 注意：不能与 Win32 导出的 UnhandledExceptionFilter 同名（会触发 dllimport 重定义错误）
+static LONG CALLBACK AppUnhandledExceptionFilter(EXCEPTION_POINTERS* p) {
     (void)p;
     ShowResMessage(NULL, IDS_MSG_UNHANDLED, IDS_TITLE_ERROR, MB_OK | MB_ICONERROR | MB_TOPMOST);
     return EXCEPTION_EXECUTE_HANDLER;
@@ -97,7 +98,7 @@ static BOOL DetermineConfigPath(const WCHAR* exeDir) {
 int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrev, LPWSTR lpCmdLine, int nCmdShow) {
     (void)hPrev;
     (void)nCmdShow;
-    SetUnhandledExceptionFilter(UnhandledExceptionFilter);
+    SetUnhandledExceptionFilter(AppUnhandledExceptionFilter);
 
     // 命令行：--help / -h / /? 显示帮助；--version 显示版本
     if (lpCmdLine && (wcsstr(lpCmdLine, L"--help") || wcsstr(lpCmdLine, L"-h") || wcsstr(lpCmdLine, L"/?"))) {
