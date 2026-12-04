@@ -3,17 +3,20 @@
 #include "../include/gui.h"
 #include "../include/hotkey.h"
 #include <stdio.h>
+#include <stdarg.h>
 
 static int s_pass = 0;
 static int s_fail = 0;
 
+static void Report(const char* fmt, ...);
+
 static void Check(BOOL cond, const char* name) {
     if (cond) {
         s_pass++;
-        printf("PASS: %s\n", name);
+        Report("PASS: %s\n", name);
     } else {
         s_fail++;
-        printf("FAIL: %s\n", name);
+        Report("FAIL: %s\n", name);
         // GitHub Actions 注解，便于在 PR 页面直接看到失败项
         printf("::error::selftest failed: %s\n", name);
     }
@@ -197,9 +200,42 @@ static void AttachParentConsole(void) {
     freopen_s(&f, "CONOUT$", "w", stderr);
 }
 
+// 逐行同时输出到控制台与日志文件：没有控制台（如 Start-Process 启动）时，
+// 结果会落盘，可被 CI 收集为产物，避免"步骤绿了但自检其实没跑"。
+static FILE* s_reportFile = NULL;
+
+static void Report(const char* fmt, ...) {
+    char line[1024];
+    va_list args;
+    va_start(args, fmt);
+    vsnprintf(line, sizeof(line), fmt, args);
+    va_end(args);
+
+    printf("%s", line);
+    fflush(stdout);
+    if (s_reportFile) {
+        fputs(line, s_reportFile);
+        fflush(s_reportFile);
+    }
+}
+
 int RunSelfTest(void) {
     AttachParentConsole();
-    printf("=== ShutdownTray self test ===\n");
+
+    // 报告写到 exe 同目录，便于 CI 作为产物收集
+    WCHAR exePath[MAX_PATH];
+    if (GetModuleFileNameW(NULL, exePath, MAX_PATH) > 0) {
+        WCHAR reportPath[MAX_PATH];
+        WCHAR* slash = wcsrchr(exePath, L'\\');
+        if (slash) {
+            *(slash + 1) = L'\0';
+            if (swprintf_s(reportPath, ARRAYSIZE(reportPath), L"%lsselftest-report.txt", exePath) > 0) {
+                _wfopen_s(&s_reportFile, reportPath, L"w, ccs=UTF-8");
+            }
+        }
+    }
+
+    Report("=== ShutdownTray self test ===\n");
 
     TestHotkeyFormatting();
     TestKeyFiltering();
@@ -207,7 +243,12 @@ int RunSelfTest(void) {
     TestStringResources();
     TestConfigRoundTrip();
 
-    printf("--- %d passed, %d failed ---\n", s_pass, s_fail);
-    printf("RESULT: %s\n", s_fail == 0 ? "OK" : "FAILED");
+    Report("--- %d passed, %d failed ---\n", s_pass, s_fail);
+    Report("RESULT: %s\n", s_fail == 0 ? "OK" : "FAILED");
+
+    if (s_reportFile) {
+        fclose(s_reportFile);
+        s_reportFile = NULL;
+    }
     return s_fail == 0 ? 0 : 1;
 }

@@ -54,7 +54,19 @@ jobs:
         # 内置自检：直接调用生产代码路径（配置往返、热键文案、字符串资源）
         # 用 & 直接调用而非 Start-Process，保证 ATTACH_PARENT_PROCESS 能拿到控制台
         & ./build/Release/ShutdownTray.exe --selftest
-        if ($LASTEXITCODE -ne 0) { throw "selftest failed" }
+        $selftestExit = $LASTEXITCODE
+        # 自检报告落盘为产物：即使控制台输出丢失，也能审计“到底跑了什么”
+        if (Test-Path build/Release/selftest-report.txt) {
+          Get-Content build/Release/selftest-report.txt
+          $report = Get-Content build/Release/selftest-report.txt -Raw
+          if ($report -notmatch 'RESULT: OK') { throw "selftest report does not say OK" }
+          $passed = [regex]::Match($report, '(\d+) passed').Groups[1].Value
+          Write-Host "selftest assertions passed: $passed"
+          if ([int]$passed -lt 30) { throw "selftest ran too few assertions ($passed)" }
+        } else {
+          throw "selftest produced no report (selftest did not actually run)"
+        }
+        if ($selftestExit -ne 0) { throw "selftest failed" }
 
     - name: Sign (optional)
       if: env.PFX_B64 != ''
