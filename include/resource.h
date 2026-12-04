@@ -33,6 +33,8 @@
 #define IDC_EDIT_GUARD_LIST         120
 #define IDC_BTN_VIEW_LOG            121
 #define IDC_LOG_TEXT                122
+#define IDC_CHK_ENABLE_HOTKEY       123
+#define IDC_BTN_HOTKEY_CAPTURE      124
 
 // Tray Context Menu IDs
 #define IDM_TRAY_SHOW_MAIN          3001
@@ -139,5 +141,12 @@
 #define IDS_LOG_LOCAL_TIMER         1097
 #define IDS_LOG_SYSTEM_TIMER        1098
 #define IDS_GUARD_SEPARATOR         1099
+#define IDS_LABEL_HOTKEY            1100
+#define IDS_BTN_HOTKEY_CAPTURE      1101
+#define IDS_BTN_HOTKEY_CANCEL       1102
+#define IDS_HOTKEY_DISABLED         1103
+#define IDS_FMT_HOTKEY_REGISTER_FAIL 1105
+#define IDS_TITLE_HOTKEY            1106
+#define IDS_MSG_HOTKEY_NEED_MODIFIER 1107
 
 #endif // RESOURCE_H

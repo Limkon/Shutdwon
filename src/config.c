@@ -29,6 +29,17 @@ static void ClampConfig(void) {
     if (g_app.config.idle_minutes > IDLE_MINUTES_MAX) g_app.config.idle_minutes = IDLE_MINUTES_MAX;
     if (g_app.config.countdown_seconds < COUNTDOWN_MIN_SECONDS) g_app.config.countdown_seconds = COUNTDOWN_MIN_SECONDS;
     if (g_app.config.countdown_seconds > COUNTDOWN_MAX_SECONDS) g_app.config.countdown_seconds = COUNTDOWN_MAX_SECONDS;
+    // 热键校验：必须有至少一个修饰键（否则会吞掉普通按键），且 vk 必须在可表示范围
+    if (g_app.config.hotkey_modifiers & ~(MOD_ALT | MOD_CONTROL | MOD_SHIFT | MOD_WIN)) {
+        g_app.config.hotkey_modifiers &= (MOD_ALT | MOD_CONTROL | MOD_SHIFT | MOD_WIN);
+    }
+    if (g_app.config.hotkey_modifiers == 0) {
+        g_app.config.hotkey_modifiers = HOTKEY_DEFAULT_MODIFIERS;
+        if (g_app.config.hotkey_vk == 0) g_app.config.hotkey_vk = HOTKEY_DEFAULT_VK;
+    }
+    if (g_app.config.hotkey_vk == 0 || g_app.config.hotkey_vk > 0xFF) {
+        g_app.config.hotkey_vk = HOTKEY_DEFAULT_VK;
+    }
     if (g_app.config.action < ACT_SHUTDOWN) g_app.config.action = ACT_SHUTDOWN;
     if (g_app.config.action > ACT_MAX) g_app.config.action = ACT_MAX;
     // 守卫进程列表：只保留可打印字符，防止 INI 注入异常内容
@@ -66,6 +77,9 @@ static BOOL WriteDefaultConfigFile(const WCHAR* configPath) {
     fwprintf(f_create, L"GuardSkipOnBattery=%ls\n", g_app.config.guard_skip_on_battery ? L"true" : L"false");
     fwprintf(f_create, L"GuardSkipProcess=%ls\n", g_app.config.guard_skip_process ? L"true" : L"false");
     fwprintf(f_create, L"GuardProcessList=%ls\n", g_app.config.guard_process_list);
+    fwprintf(f_create, L"EnableHotkey=%ls\n", g_app.config.enable_hotkey ? L"true" : L"false");
+    fwprintf(f_create, L"HotkeyModifiers=%u\n", g_app.config.hotkey_modifiers);
+    fwprintf(f_create, L"HotkeyVk=%u\n", g_app.config.hotkey_vk);
     fclose(f_create);
     return TRUE;
 }
@@ -111,6 +125,9 @@ BOOL LoadConfig(const WCHAR* configPath) {
     g_app.config.guard_skip_on_battery = FALSE;
     g_app.config.guard_skip_process = FALSE;
     g_app.config.guard_process_list[0] = L'\0';
+    g_app.config.enable_hotkey = TRUE;
+    g_app.config.hotkey_modifiers = HOTKEY_DEFAULT_MODIFIERS;
+    g_app.config.hotkey_vk = HOTKEY_DEFAULT_VK;
 
     hFind = FindFirstFileW(configPath, &findData);
     if (hFind == INVALID_HANDLE_VALUE) {
@@ -141,6 +158,11 @@ BOOL LoadConfig(const WCHAR* configPath) {
     g_app.config.guard_skip_fullscreen = GetPrivateProfileBoolW(CONFIG_SECTION_NAME, L"GuardSkipFullscreen", g_app.config.guard_skip_fullscreen, configPath);
     g_app.config.guard_skip_on_battery = GetPrivateProfileBoolW(CONFIG_SECTION_NAME, L"GuardSkipOnBattery", g_app.config.guard_skip_on_battery, configPath);
     g_app.config.guard_skip_process = GetPrivateProfileBoolW(CONFIG_SECTION_NAME, L"GuardSkipProcess", g_app.config.guard_skip_process, configPath);
+    g_app.config.enable_hotkey = GetPrivateProfileBoolW(CONFIG_SECTION_NAME, L"EnableHotkey", g_app.config.enable_hotkey, configPath);
+    g_app.config.hotkey_modifiers = (UINT)GetPrivateProfileIntW(CONFIG_SECTION_NAME, L"HotkeyModifiers",
+                                                                (int)g_app.config.hotkey_modifiers, configPath);
+    g_app.config.hotkey_vk = (UINT)GetPrivateProfileIntW(CONFIG_SECTION_NAME, L"HotkeyVk",
+                                                         (int)g_app.config.hotkey_vk, configPath);
     ReadPrivateProfileStrW(CONFIG_SECTION_NAME, L"GuardProcessList", L"",
                            g_app.config.guard_process_list, ARRAYSIZE(g_app.config.guard_process_list), configPath);
 
@@ -186,6 +208,9 @@ BOOL SaveConfig(const WCHAR* configPath) {
     ok = ok && (fwprintf(f, L"GuardSkipOnBattery=%ls\r\n", g_app.config.guard_skip_on_battery ? L"true" : L"false") >= 0);
     ok = ok && (fwprintf(f, L"GuardSkipProcess=%ls\r\n", g_app.config.guard_skip_process ? L"true" : L"false") >= 0);
     ok = ok && (fwprintf(f, L"GuardProcessList=%ls\r\n", g_app.config.guard_process_list) >= 0);
+    ok = ok && (fwprintf(f, L"EnableHotkey=%ls\r\n", g_app.config.enable_hotkey ? L"true" : L"false") >= 0);
+    ok = ok && (fwprintf(f, L"HotkeyModifiers=%u\r\n", g_app.config.hotkey_modifiers) >= 0);
+    ok = ok && (fwprintf(f, L"HotkeyVk=%u\r\n", g_app.config.hotkey_vk) >= 0);
 
     // fflush + fclose 的错误必须检查，否则磁盘满/配额不足会被静默吞掉
     if (fflush(f) != 0) {

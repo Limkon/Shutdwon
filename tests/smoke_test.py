@@ -17,6 +17,7 @@ SRC_FILES = [
     "src/guard.c",
     "src/logfile.c",
     "src/ipc.c",
+    "src/hotkey.c",
 ]
 HEADER_FILES = [
     "include/common.h",
@@ -27,6 +28,7 @@ HEADER_FILES = [
     "include/guard.h",
     "include/logfile.h",
     "include/ipc.h",
+    "include/hotkey.h",
 ]
 
 
@@ -158,6 +160,23 @@ def main():
     ok &= check("EnterCriticalSection" in log_c, "log writes are serialized")
     ok &= check("OnShutdownCountdownElapsed" in ops, "countdown end handled locally for logoff/sleep")
     ok &= check("SetSuspendState" in ops and "ExitWindowsEx" in ops, "logoff/sleep actions implemented")
+
+    # --- 可自定义唤出热键（v1.4.0）---
+    hk = sources["src/hotkey.c"]
+    ok &= check("RegisterHotKey" in hk and "UnregisterHotKey" in hk, "hotkey register/unregister implemented")
+    ok &= check("MOD_NOREPEAT" in hk, "hotkey uses MOD_NOREPEAT (no auto-repeat spam)")
+    ok &= check("mods == 0" in hk or "mods == 0 ||" in hk,
+                "hotkey refuses combinations without modifier (would swallow plain keys)")
+    ok &= check("GetKeyState(VK_CONTROL)" in gui, "hotkey capture reads live modifier state")
+    ok &= check("VirtualKeyFromKeyMessage" in hk, "captured key validated for usability")
+    ok &= check("g_app.config.hotkey_modifiers = oldMods" in gui,
+                "failed registration rolls back to previous hotkey")
+    ok &= check("enable_hotkey" in sources["src/config.c"] and "HotkeyVk" in sources["src/config.c"],
+                "hotkey persisted in config")
+    ok &= check("RegisterHotKey(hWnd, ID_HOTKEY_SHOW_MAIN" not in gui
+                and "MOD_CONTROL | MOD_ALT, 'Q'" not in gui,
+                "no hard-coded hotkey registration left in gui.c")
+    ok &= check("ApplyHotkeyFromConfig(hWnd)" in gui, "hotkey applied from config at window creation")
 
     # --- 托盘 / 隐藏界面 联动（v1.3.1 回归）---
     # 旧实现：取消托盘时直接把勾选改回 CHECKED，用户感觉“点不动”

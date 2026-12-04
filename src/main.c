@@ -230,9 +230,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrev, LPWSTR lpCmdLine, int 
 
     // 创建主窗口（固定尺寸，避免布局错位；按 DPI 缩放）
     int dpi = GetSystemDpi();
-    // 1.1.0 新增动作/守卫/日志控件后，客户区需要约 520x520，留出标题栏余量
+    // 客户区随功能增加而变高：动作/守卫/热键/日志控件约需 520x600，另留标题栏余量
     int winW = MulDiv(520, dpi, 96);
-    int winH = MulDiv(620, dpi, 96);
+    int winH = MulDiv(660, dpi, 96);
     int initialCmdShow = g_app.config.hide_main_window ? SW_HIDE : SW_SHOW;
     g_app.hMainWindow = CreateWindowExW(
         0, MAIN_WINDOW_CLASS, LoadAppString(IDS_APP_TITLE, g_app.windowTitle, ARRAYSIZE(g_app.windowTitle)) ? g_app.windowTitle : L"",

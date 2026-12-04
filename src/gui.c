@@ -4,14 +4,13 @@
 #include "../include/guard.h"
 #include "../include/logfile.h"
 #include "../include/ipc.h"
+#include "../include/hotkey.h"
 #include <commctrl.h>
 
 // 兼容极老 SDK：NOTIFYICON_VERSION_4 未定义时兜底
 #ifndef NOTIFYICON_VERSION_4
 #define NOTIFYICON_VERSION_4 4
 #endif
-
-#define ID_HOTKEY_SHOW_MAIN 4001
 
 // GUI 状态已收敛到 g_app（见 common.h AppContext）
 
@@ -157,6 +156,48 @@ static void ShowTrayContextMenu() {
     TrackPopupMenu(hMenu, TPM_RIGHTBUTTON, pt.x, pt.y, 0, g_app.hMainWindow, NULL);
     PostMessage(g_app.hMainWindow, WM_NULL, 0, 0);   // 防菜单卡死（Win7 必需）
     DestroyMenu(hMenu);
+}
+
+// 热键注册失败时提示（通常是组合已被其他程序占用）
+static void ShowHotkeyRegisterFailure(HWND hWnd) {
+    WCHAR combo[64];
+    WCHAR fmt[256];
+    WCHAR msg[512];
+    WCHAR title[64];
+    FormatHotkey(g_app.config.hotkey_modifiers, g_app.config.hotkey_vk, combo, ARRAYSIZE(combo));
+    LoadAppString(IDS_FMT_HOTKEY_REGISTER_FAIL, fmt, ARRAYSIZE(fmt));
+    LoadAppString(IDS_TITLE_HOTKEY, title, ARRAYSIZE(title));
+    swprintf_s(msg, ARRAYSIZE(msg), fmt, combo);
+    MessageBoxW(hWnd, msg, title, MB_OK | MB_ICONWARNING | MB_TOPMOST);
+}
+
+// 刷新热键相关控件：启用勾选 + 组合文本（未启用时显示“未启用”并禁用按钮）
+static void RefreshHotkeyControls(void) {
+    if (!g_app.hMainWindow) return;
+
+    HWND hChk = GetDlgItem(g_app.hMainWindow, IDC_CHK_ENABLE_HOTKEY);
+    HWND hBtn = GetDlgItem(g_app.hMainWindow, IDC_BTN_HOTKEY_CAPTURE);
+    if (hChk) {
+        SendMessage(hChk, BM_SETCHECK, g_app.config.enable_hotkey ? BST_CHECKED : BST_UNCHECKED, 0);
+    }
+    if (hBtn) {
+        if (g_app.hotkey_capturing) {
+            WCHAR hint[128];
+            LoadAppString(IDS_BTN_HOTKEY_CANCEL, hint, ARRAYSIZE(hint));
+            SetWindowTextW(hBtn, hint);
+            EnableWindow(hBtn, TRUE);
+        } else if (g_app.config.enable_hotkey) {
+            WCHAR text[64];
+            FormatHotkey(g_app.config.hotkey_modifiers, g_app.config.hotkey_vk, text, ARRAYSIZE(text));
+            SetWindowTextW(hBtn, text);
+            EnableWindow(hBtn, TRUE);
+        } else {
+            WCHAR disabled[64];
+            LoadAppString(IDS_HOTKEY_DISABLED, disabled, ARRAYSIZE(disabled));
+            SetWindowTextW(hBtn, disabled);
+            EnableWindow(hBtn, FALSE);
+        }
+    }
 }
 
 // 把“显示托盘图标 / 启动时隐藏界面”的当前配置值回写到勾选框。
@@ -309,6 +350,7 @@ void ApplyConfigToGUI() {
     SendMessage(GetDlgItem(g_app.hMainWindow, IDC_CHK_GUARD_PROCESS), BM_SETCHECK, g_app.config.guard_skip_process ? BST_CHECKED : BST_UNCHECKED, 0);
     SetDlgItemTextW(g_app.hMainWindow, IDC_EDIT_GUARD_LIST, g_app.config.guard_process_list);
     SendMessage(GetDlgItem(g_app.hMainWindow, IDC_CMB_ACTION), CB_SETCURSEL, (WPARAM)g_app.config.action, 0);
+    RefreshHotkeyControls();
 
     WCHAR szTime[16];
     swprintf_s(szTime, ARRAYSIZE(szTime), L"%02d", g_app.config.shutdown_hour);
@@ -337,6 +379,8 @@ void GetConfigFromGUI() {
     g_app.config.guard_skip_fullscreen = (SendMessage(GetDlgItem(g_app.hMainWindow, IDC_CHK_GUARD_FULLSCREEN), BM_GETCHECK, 0, 0) == BST_CHECKED);
     g_app.config.guard_skip_on_battery = (SendMessage(GetDlgItem(g_app.hMainWindow, IDC_CHK_GUARD_BATTERY), BM_GETCHECK, 0, 0) == BST_CHECKED);
     g_app.config.guard_skip_process = (SendMessage(GetDlgItem(g_app.hMainWindow, IDC_CHK_GUARD_PROCESS), BM_GETCHECK, 0, 0) == BST_CHECKED);
+
+    g_app.config.enable_hotkey = (SendMessage(GetDlgItem(g_app.hMainWindow, IDC_CHK_ENABLE_HOTKEY), BM_GETCHECK, 0, 0) == BST_CHECKED);
 
     LRESULT actionSel = SendMessage(GetDlgItem(g_app.hMainWindow, IDC_CMB_ACTION), CB_GETCURSEL, 0, 0);
     if (actionSel >= ACT_SHUTDOWN && actionSel <= ACT_MAX) {
@@ -535,6 +579,13 @@ LRESULT CALLBACK MainWindowProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
             LoadAppString(IDS_LABEL_GUARD_BATTERY, lblGuardBatt, ARRAYSIZE(lblGuardBatt));
             LoadAppString(IDS_LABEL_GUARD_PROCESS, lblGuardProc, ARRAYSIZE(lblGuardProc));
             LoadAppString(IDS_BTN_VIEW_LOG, btnViewLog, ARRAYSIZE(btnViewLog));
+            WCHAR lblHotkey[64], btnHotkeyCapture[64], hotkeyDisabled[64];
+            LoadAppString(IDS_LABEL_HOTKEY, lblHotkey, ARRAYSIZE(lblHotkey));
+            LoadAppString(IDS_BTN_HOTKEY_CAPTURE, btnHotkeyCapture, ARRAYSIZE(btnHotkeyCapture));
+            LoadAppString(IDS_HOTKEY_DISABLED, hotkeyDisabled, ARRAYSIZE(hotkeyDisabled));
+            const int lblGuardProcWidth = ScaleForDpi(175, dpi);
+            (void)btnHotkeyCapture;
+            (void)hotkeyDisabled;
 
             // 1. 开机启动
             CreateWindowW(L"STATIC", lblAutorun, WS_VISIBLE | WS_CHILD | SS_CENTERIMAGE, ScaleForDpi(20, dpi), yPos, labelWidth, labelHeight, hWnd, NULL, NULL, NULL);
@@ -601,6 +652,17 @@ LRESULT CALLBACK MainWindowProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
                             hWnd, (HMENU)(INT_PTR)IDC_EDIT_GUARD_LIST, NULL, NULL);
             yPos += lineSpacing + ScaleForDpi(5, dpi);
 
+            // 8.5 唤出热键（可启用/关闭 + 自定义组合）
+            CreateWindowW(L"STATIC", lblHotkey, WS_VISIBLE | WS_CHILD | SS_CENTERIMAGE,
+                          ScaleForDpi(20, dpi), yPos, lblGuardProcWidth, labelHeight, hWnd, NULL, NULL, NULL);
+            CreateWindowW(L"BUTTON", L"", WS_VISIBLE | WS_CHILD | WS_TABSTOP | BS_AUTOCHECKBOX,
+                          ScaleForDpi(200, dpi), yPos, chkWidthSmall, labelHeight, hWnd,
+                          (HMENU)(INT_PTR)IDC_CHK_ENABLE_HOTKEY, NULL, NULL);
+            CreateWindowW(L"BUTTON", L"", WS_VISIBLE | WS_CHILD | WS_TABSTOP | BS_PUSHBUTTON,
+                          ScaleForDpi(255, dpi), yPos, ScaleForDpi(150, dpi), buttonHeight, hWnd,
+                          (HMENU)(INT_PTR)IDC_BTN_HOTKEY_CAPTURE, NULL, NULL);
+            yPos += lineSpacing + ScaleForDpi(5, dpi);
+
             // 9. 按钮区域
             int windowWidth = clientRect.right - clientRect.left;
             int totalButtonsWidth = (buttonWidth * 4) + (buttonHorizontalSpacing * 3);
@@ -630,8 +692,12 @@ LRESULT CALLBACK MainWindowProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
             // 状态栏每秒刷新（定时器归主窗口，WM_DESTROY 中 Kill）
             SetTimer(hWnd, IDT_TIMER_UPDATE_STATUS, TIMER_UPDATE_STATUS_MS, NULL);
 
-            // 快捷键 Ctrl+Alt+Q 唤出主窗口（无托盘时也能找回）
-            RegisterHotKey(hWnd, ID_HOTKEY_SHOW_MAIN, MOD_CONTROL | MOD_ALT, 'Q');
+            // 按配置注册唤出热键（默认 Ctrl+Alt+Q；可在界面自定义或关闭）
+            if (!ApplyHotkeyFromConfig(hWnd) && g_app.config.enable_hotkey) {
+                // 启动阶段不弹模态框打断用户，只记录并延后提示（见下方 WM_CREATE 末尾）
+                LogWarn(L"startup hotkey unavailable, will notify via tray");
+                PostMessage(hWnd, WM_HOTKEY_FAILED_NOTIFY, 0, 0);
+            }
             EnsureLogWindowClass();
             break;
         }
@@ -688,6 +754,12 @@ LRESULT CALLBACK MainWindowProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
                     }
 
                     SetShutdownTimers();
+
+                    // 热键可能被修改/关闭，按新配置重注册；失败要明确告知
+                    if (!ApplyHotkeyFromConfig(hWnd)) {
+                        ShowHotkeyRegisterFailure(hWnd);
+                    }
+                    RefreshHotkeyControls();
                     UpdateStatusText();
 
                     if (needImmediate) {
@@ -719,6 +791,25 @@ LRESULT CALLBACK MainWindowProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
                     }
                     break;
                 }
+                case IDC_CHK_ENABLE_HOTKEY: {
+                    BOOL on = (SendMessage(GetDlgItem(hWnd, IDC_CHK_ENABLE_HOTKEY), BM_GETCHECK, 0, 0) == BST_CHECKED);
+                    g_app.config.enable_hotkey = on;
+                    if (on) {
+                        if (!ApplyHotkeyFromConfig(hWnd)) {
+                            ShowHotkeyRegisterFailure(hWnd);
+                        }
+                    } else {
+                        UnregisterAppHotkey(hWnd);
+                    }
+                    RefreshHotkeyControls();
+                    break;
+                }
+                case IDC_BTN_HOTKEY_CAPTURE:
+                    // 进入录制状态：此后主窗口的 WM_KEYDOWN 被用于捕获组合
+                    g_app.hotkey_capturing = TRUE;
+                    SetFocus(hWnd);
+                    RefreshHotkeyControls();
+                    break;
                 case IDC_BTN_VIEW_LOG:
                     ShowLogWindow();
                     break;
@@ -761,8 +852,73 @@ LRESULT CALLBACK MainWindowProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
             break;
         }
 
+        case WM_KEYDOWN:
+        case WM_SYSKEYDOWN: {
+            if (!g_app.hotkey_capturing) {
+                break; // 未处于录制状态，交回默认处理
+            }
+
+            // Esc 取消录制
+            if (wParam == VK_ESCAPE) {
+                g_app.hotkey_capturing = FALSE;
+                RefreshHotkeyControls();
+                return 0;
+            }
+
+            // 纯修饰键按下先不结束录制，等用户按完主键
+            if (IsModifierKey(wParam)) {
+                return 0;
+            }
+
+            UINT vk = VirtualKeyFromKeyMessage(wParam);
+            if (vk == 0) {
+                return 0;
+            }
+
+            // 读取当前实际按下的修饰键状态
+            UINT mods = 0;
+            if (GetKeyState(VK_CONTROL) & 0x8000) mods |= MOD_CONTROL;
+            if (GetKeyState(VK_MENU) & 0x8000)    mods |= MOD_ALT;
+            if (GetKeyState(VK_SHIFT) & 0x8000)   mods |= MOD_SHIFT;
+            if ((GetKeyState(VK_LWIN) & 0x8000) || (GetKeyState(VK_RWIN) & 0x8000)) mods |= MOD_WIN;
+
+            if (mods == 0) {
+                // 没有修饰键会吞掉普通按键，拒绝并继续等待
+                ShowResMessage(hWnd, IDS_MSG_HOTKEY_NEED_MODIFIER, IDS_TITLE_HOTKEY,
+                               MB_OK | MB_ICONWARNING | MB_TOPMOST);
+                return 0;
+            }
+
+            // 记录新组合并立即尝试注册
+            UINT oldMods = g_app.config.hotkey_modifiers;
+            UINT oldVk = g_app.config.hotkey_vk;
+            g_app.config.hotkey_modifiers = mods;
+            g_app.config.hotkey_vk = vk;
+            g_app.config.enable_hotkey = TRUE;
+            g_app.hotkey_capturing = FALSE;
+
+            if (!ApplyHotkeyFromConfig(hWnd)) {
+                // 注册失败：回滚到旧组合，避免配置里存下不可用的热键
+                g_app.config.hotkey_modifiers = oldMods;
+                g_app.config.hotkey_vk = oldVk;
+                ApplyHotkeyFromConfig(hWnd);
+                ShowHotkeyRegisterFailure(hWnd);
+            }
+            RefreshHotkeyControls();
+            return 0;
+        }
+
+        case WM_HOTKEY_FAILED_NOTIFY:
+            // 启动时热键注册失败（多半是与其它程序抢同一组合）。
+            // 只提示一次并保留配置：不擅自改用户的设置，用户可在界面换组合或关闭。
+            if (g_app.config.enable_hotkey && !g_app.hotkey_registered) {
+                ShowHotkeyRegisterFailure(hWnd);
+            }
+            break;
+
         case WM_HOTKEY:
-            if ((int)wParam == ID_HOTKEY_SHOW_MAIN) {
+            // 本程序只占用一个热键，直接响应（具体 ID 由 hotkey.c 管理）
+            if (TRUE) {
                 ShowWindow(hWnd, SW_SHOW);
                 ShowWindow(hWnd, SW_RESTORE);
                 SetForegroundWindow(hWnd);
@@ -807,7 +963,7 @@ LRESULT CALLBACK MainWindowProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
         case WM_DESTROY:
             // 主窗口销毁时只清理主窗口资源；托盘生命周期归隐藏窗口（程序锚点）
             KillTimer(hWnd, IDT_TIMER_UPDATE_STATUS);
-            UnregisterHotKey(hWnd, ID_HOTKEY_SHOW_MAIN);
+            UnregisterAppHotkey(hWnd);
             if (g_app.hAppFont && !g_app.hAppFontIsStock) {
                 DeleteObject(g_app.hAppFont);
             }

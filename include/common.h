@@ -48,6 +48,10 @@ typedef struct {
     BOOL guard_skip_on_battery;        // 电池供电时跳过自动执行
     BOOL guard_skip_process;           // 指定进程运行中时跳过
     WCHAR guard_process_list[256];     // 逗号分隔的进程名列表
+    // 1.3.2 新增：可自定义的唤出热键
+    BOOL enable_hotkey;                // 是否启用全局热键
+    UINT hotkey_modifiers;             // MOD_CONTROL / MOD_ALT / MOD_SHIFT / MOD_WIN 组合
+    UINT hotkey_vk;                    // 虚拟键码（'Q' -> 0x51）
 } AppConfig;
 
 // --- Application Context ---
@@ -80,6 +84,9 @@ typedef struct {
     // 由本地定时器自行执行的动作（注销/睡眠无法交给系统倒计时）
     int self_execute_action;
     HWND hLogWindow;
+    // 热键当前是否已注册到主窗口（避免重复注册/注销失败）
+    BOOL hotkey_registered;
+    BOOL hotkey_capturing;             // 热键录制中：主窗口拦截按键而不是执行默认处理
 } AppContext;
 
 extern AppContext g_app;
@@ -89,6 +96,7 @@ int LoadAppString(int id, WCHAR* buf, int cch);
 
 // --- Tray Icon ---
 #define WM_TRAYICON (WM_APP + 1)
+#define WM_HOTKEY_FAILED_NOTIFY (WM_APP + 2)  // 启动时热键注册失败，延后提示
 
 // --- Timer intervals (ms) ---
 #define TIMER_CHECK_IDLE_MS            (30 * 1000)
@@ -105,6 +113,10 @@ int LoadAppString(int id, WCHAR* buf, int cch);
 #define SHUTDOWN_HOUR_MAX 23
 #define SHUTDOWN_MINUTE_MIN 0
 #define SHUTDOWN_MINUTE_MAX 59
+
+// --- 热键默认值 ---
+#define HOTKEY_DEFAULT_MODIFIERS (MOD_CONTROL | MOD_ALT)
+#define HOTKEY_DEFAULT_VK        'Q'
 
 // --- 日志 ---
 #define LOG_FILE_NAME   L"log.txt"
