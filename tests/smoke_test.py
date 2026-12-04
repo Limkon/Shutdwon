@@ -159,6 +159,15 @@ def main():
     ok &= check("OnShutdownCountdownElapsed" in ops, "countdown end handled locally for logoff/sleep")
     ok &= check("SetSuspendState" in ops and "ExitWindowsEx" in ops, "logoff/sleep actions implemented")
 
+    # --- 配置位置（便携式：与主程序同目录，单一来源）---
+    ok &= check("LOCALAPPDATA" not in main_c, "config path does not depend on %LOCALAPPDATA%")
+    ok &= check("exeDir, CONFIG_FILE_BASE_NAME" in main_c,
+                "config lives next to the executable")
+    ok &= check("CopyFileW" not in main_c.split("DetermineConfigPath")[1][:400],
+                "no silent migration between two locations")
+    ok &= check("CONFIG_FILE_BASE_NAME = L\"config.ini\"" in globals_c,
+                "config file name is config.ini")
+
     # --- SaveConfig 正确性（v1.2.2 回归）---
     cfg = sources["src/config.c"]
     ok &= check("WritePrivateProfileStringW(NULL, NULL, NULL" not in cfg,

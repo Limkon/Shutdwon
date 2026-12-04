@@ -12,7 +12,7 @@ Windows 托盘应用：支持定时关机、闲置关机、开机自启、托盘
 - 关机倒计时：原生 API 优先，失败回退到 `shutdown.exe`（完整路径防劫持）
 - **守卫条件**：前台全屏 / 指定进程运行中 / 电池供电时自动跳过（手动执行不受影响）
 - **运行日志**：自动记录触发、跳过、取消、失败原因，界面内可直接查看
-- 配置：`%LOCALAPPDATA%\ShutdownTray\config.ini`（自动迁移旧 exe 目录配置）
+- 配置：与主程序同目录的 `config.ini`（便携式，整个文件夹可直接拷贝/备份）
 
 ## 构建
 
@@ -64,7 +64,7 @@ ShutdownTray.exe --version           # 版本号
 
 ## 配置热重载
 
-程序每 5 秒比对 `config.ini` 的最后写入时间，发现外部修改就自动重载并刷新界面与定时器。
+程序每 5 秒比对同目录 `config.ini` 的最后写入时间，发现外部修改就自动重载并刷新界面与定时器。
 自己保存配置时会先刷新记录的时间戳，因此不会出现“保存后误判为外部修改”的抖动。
 重载时会按新的时间设置重算“今天是否已执行”，避免刷新配置导致当天重复关机或漏关机。
 
@@ -82,13 +82,13 @@ ShutdownTray.exe --version           # 版本号
 
 ## 日志
 
-`%LOCALAPPDATA%\ShutdownTray\log.txt`（UTF-16LE + BOM，记事本可直接打开）。
+与主程序同目录的 `log.txt`（UTF-16LE + BOM，记事本可直接打开）。
 超过 256 KB 自动轮转为 `log.txt.old`。级别为 `info` / `warn` / `error`，
 记录动作调度、守卫拦截、取消、执行失败等信息，排查“为什么没关机”时先看这里。
 
 ## 配置文件
 
-`%LOCALAPPDATA%\ShutdownTray\config.ini`（UTF-16LE INI，`[Settings]` 节）。
+与主程序同目录的 `config.ini`（UTF-16LE INI，`[Settings]` 节）。
 布尔值支持 `true/false/1/0/yes/no/on/off`（不区分大小写）。
 
 ```ini

@@ -67,34 +67,14 @@ static LONG CALLBACK AppUnhandledExceptionFilter(EXCEPTION_POINTERS* p) {
     return EXCEPTION_EXECUTE_HANDLER;
 }
 
-// 确定配置文件路径：优先 %LOCALAPPDATA%\ShutdownTray\config.ini，兼容旧 exe 目录
+// 确定配置文件路径：固定与主程序同目录（便携式布局，便于整体拷贝/备份）
+// 注：若放在 Program Files 等只读目录，保存会失败并提示错误码，属预期行为。
 static BOOL DetermineConfigPath(const WCHAR* exeDir) {
-    WCHAR localAppData[MAX_PATH];
-    DWORD len = GetEnvironmentVariableW(L"LOCALAPPDATA", localAppData, ARRAYSIZE(localAppData));
-    if (len > 0 && len < ARRAYSIZE(localAppData)) {
-        WCHAR dir[MAX_PATH];
-        if (swprintf_s(dir, ARRAYSIZE(dir), L"%ls\\ShutdownTray", localAppData) >= 0) {
-            CreateDirectoryW(dir, NULL); // 已存在则忽略
-            if (swprintf_s(g_app.config_file_path, ARRAYSIZE(g_app.config_file_path), L"%ls\\%ls", dir, CONFIG_FILE_BASE_NAME) >= 0) {
-                // 迁移：旧文件存在且新文件不存在则复制
-                DWORD attr = GetFileAttributesW(g_app.config_file_path);
-                if (attr == INVALID_FILE_ATTRIBUTES) {
-                    WCHAR oldPath[MAX_PATH];
-                    if (swprintf_s(oldPath, ARRAYSIZE(oldPath), L"%ls\\%ls", exeDir, CONFIG_FILE_BASE_NAME) >= 0) {
-                        if (GetFileAttributesW(oldPath) != INVALID_FILE_ATTRIBUTES) {
-                            CopyFileW(oldPath, g_app.config_file_path, FALSE);
-                        }
-                    }
-                }
-                return TRUE;
-            }
-        }
+    if (swprintf_s(g_app.config_file_path, ARRAYSIZE(g_app.config_file_path),
+                   L"%ls\\%ls", exeDir, CONFIG_FILE_BASE_NAME) < 0) {
+        return FALSE;
     }
-    // 回退：exe 目录
-    if (swprintf_s(g_app.config_file_path, ARRAYSIZE(g_app.config_file_path), L"%ls\\%ls", exeDir, CONFIG_FILE_BASE_NAME) >= 0) {
-        return TRUE;
-    }
-    return FALSE;
+    return TRUE;
 }
 
 int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrev, LPWSTR lpCmdLine, int nCmdShow) {

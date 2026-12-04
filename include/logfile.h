@@ -3,7 +3,7 @@
 
 #include "common.h"
 
-// 初始化日志：日志文件与 config.ini 同目录（%LOCALAPPDATA%\ShutdownTray\log.txt）。
+// 初始化日志：日志文件与 config.ini 同目录（即主程序所在目录的 log.txt）。
 // 传入 config.ini 的完整路径，内部换成同目录的 log.txt。
 void InitLog(const WCHAR* configPath);
 
