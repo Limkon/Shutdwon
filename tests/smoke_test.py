@@ -1,0 +1,146 @@
+"""Smoke test: verify build artifact, source layout and regression guards.
+
+Run: python tests/smoke_test.py [path-to-exe]
+"""
+import os
+import re
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+SRC_FILES = [
+    "src/main.c",
+    "src/globals.c",
+    "src/config.c",
+    "src/gui.c",
+    "src/system_ops.c",
+]
+HEADER_FILES = [
+    "include/common.h",
+    "include/config.h",
+    "include/gui.h",
+    "include/resource.h",
+    "include/system_ops.h",
+]
+
+
+def check(cond, msg):
+    print(("PASS" if cond else "FAIL") + f": {msg}")
+    return cond
+
+
+def read(rel):
+    with open(os.path.join(ROOT, rel), encoding="utf-8", errors="ignore") as f:
+        return f.read()
+
+
+def strip_code(src):
+    """Remove comments and string/char literals so brace counting is reliable."""
+    out = []
+    i, n = 0, len(src)
+    while i < n:
+        c = src[i]
+        if c == "/" and i + 1 < n and src[i + 1] == "/":
+            j = src.find("\n", i)
+            i = n if j < 0 else j
+        elif c == "/" and i + 1 < n and src[i + 1] == "*":
+            j = src.find("*/", i + 2)
+            i = n if j < 0 else j + 2
+        elif c in "\"'":
+            quote = c
+            i += 1
+            while i < n:
+                if src[i] == "\\":
+                    i += 2
+                    continue
+                if src[i] == quote:
+                    i += 1
+                    break
+                i += 1
+        else:
+            out.append(c)
+            i += 1
+    return "".join(out)
+
+
+def main():
+    ok = True
+
+    for rel in ["CMakeLists.txt", "README.md", "LICENSE", "resources/resource.rc"] + SRC_FILES + HEADER_FILES:
+        ok &= check(os.path.isfile(os.path.join(ROOT, rel)), f"exists {rel}")
+
+    exe = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "build", "Release", "ShutdownTray.exe")
+    if os.path.isfile(exe):
+        ok &= check(os.path.getsize(exe) > 0, f"exe non-empty ({exe})")
+    else:
+        print(f"SKIP: exe not found at {exe} (build first)")
+
+    sources = {rel: read(rel) for rel in SRC_FILES}
+    headers = {rel: read(rel) for rel in HEADER_FILES}
+    gui = sources["src/gui.c"]
+    main_c = sources["src/main.c"]
+    ops = sources["src/system_ops.c"]
+    globals_c = sources["src/globals.c"]
+    resource_h = headers["include/resource.h"]
+    resource_rc = read("resources/resource.rc")
+
+    # --- 结构与语法健全性 ---
+    for rel, text in list(sources.items()) + list(headers.items()):
+        code = strip_code(text)
+        ok &= check(code.count("{") == code.count("}"), f"braces balanced {rel}")
+        ok &= check(code.count("(") == code.count(")"), f"parens balanced {rel}")
+
+    # --- 全局状态收敛 ---
+    leftover = re.findall(r"\b(?:g_config|g_hMainWindow|g_hHiddenWindow|g_hMutex|g_nid|g_is_shutdown_pending)\b",
+                          "".join(sources.values()))
+    ok &= check(not leftover, "all mutable globals folded into g_app")
+    ok &= check("AppContext g_app" in globals_c, "single AppContext instance defined in globals.c")
+
+    # --- 本地化：界面文案全部来自字符串表 ---
+    cjk = []
+    for rel, text in sources.items():
+        for num, line in enumerate(text.splitlines(), 1):
+            for m in re.finditer(r'L"([^"]*)"', line):
+                if any(ord(ch) > 127 for ch in m.group(1)):
+                    cjk.append(f"{rel}:{num}")
+    ok &= check(not cjk, f"no hard-coded CJK UI literals in src ({', '.join(cjk[:5])})")
+
+    ids_defined = set(re.findall(r"#define\s+(IDS_\w+)", resource_h))
+    ids_in_rc = set(re.findall(r'^\s*(IDS_\w+)\s+"', resource_rc, re.M))
+    ids_used = set()
+    for text in sources.values():
+        ids_used |= set(re.findall(r"\b(IDS_\w+)\b", text))
+    ok &= check(not (ids_used - ids_defined), "every used IDS_* is declared in resource.h")
+    ok &= check(not (ids_defined - ids_in_rc), "every declared IDS_* has a STRINGTABLE entry")
+    ok &= check(not (ids_defined - ids_used), "no unused string IDs (dead resources)")
+
+    ctrl_ids = set(re.findall(r"#define\s+(\w+)\s+\d+", resource_h))
+    ctrl_used = set()
+    for text in list(sources.values()) + list(headers.values()):
+        ctrl_used |= set(re.findall(r"\b(ID[CMT]_\w+)\b", text))
+    ok &= check(not (ctrl_used - ctrl_ids), "every control/timer ID is declared in resource.h")
+
+    # --- 回归守卫 ---
+    ok &= check("cmdLine[MAX_PATH + 64]" in ops, "shutdown cmdLine buffer enlarged")
+    ok &= check("GetSystemDirectoryW" in ops, "shutdown.exe resolved from system directory")
+    ok &= check("Local\\\\ShutdownAssistantMutex" in globals_c, "mutex uses Local\\ namespace")
+    ok &= check("current_total_seconds >= scheduled_total_seconds" in gui,
+                "timed trigger uses >= (no 60s window)")
+    ok &= check("MOVEFILE_REPLACE_EXISTING" in sources["src/config.c"], "config saved atomically")
+    ok &= check("!g_app.hAppFontIsStock" in gui, "stock font is not deleted")
+    ok &= check("ShowResMessage" in main_c, "fatal errors routed through resource strings")
+
+    # --- 工程化守卫 ---
+    for rel in ["scripts/sign.ps1", "scripts/sign.sh", "scripts/bump-version.py",
+                ".github/workflows/build.yml", ".github/workflows/release.yml", ".gitignore"]:
+        ok &= check(os.path.isfile(os.path.join(ROOT, rel)), f"exists {rel}")
+    sign_ps1 = read("scripts/sign.ps1")
+    ok &= check("signtool" in sign_ps1 and "SHA256" in sign_ps1, "sign script uses SHA256 signtool")
+    ok &= check("version" in resource_rc.lower() and "1,0,0,0" in resource_rc, "version resource embedded")
+
+    print("RESULT:", "OK" if ok else "FAILED")
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

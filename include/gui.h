@@ -10,5 +10,6 @@ LRESULT CALLBACK HiddenWindowProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPa
 
 void InitTrayIconIfConfigured();
 void CleanupTrayIcon();
+void EnsureTrayIconVisible();
 
 #endif // GUI_H

@@ -8,8 +8,18 @@
 #define NOTIFYICON_VERSION_4 4
 #endif
 
-// 全局字体句柄
-static HFONT g_hAppFont = NULL;
+#define ID_HOTKEY_SHOW_MAIN 4001
+
+// GUI 状态已收敛到 g_app（见 common.h AppContext）
+
+// 从资源表加载文本并弹出消息框（界面文案统一走 STRINGTABLE，便于本地化）
+static void ShowResMessage(HWND owner, int msgId, int titleId, UINT flags) {
+    WCHAR msg[1024];
+    WCHAR title[256];
+    LoadAppString(msgId, msg, ARRAYSIZE(msg));
+    LoadAppString(titleId, title, ARRAYSIZE(title));
+    MessageBoxW(owner, msg, title, flags);
+}
 
 // --- 辅助函数：遍历并设置子控件字体 ---
 static BOOL CALLBACK EnumChildProc(HWND hwndChild, LPARAM lParam) {
@@ -17,73 +27,98 @@ static BOOL CALLBACK EnumChildProc(HWND hwndChild, LPARAM lParam) {
     return TRUE;
 }
 
+// --- DPI 缩放辅助 ---
+static int GetWindowDpi(HWND hWnd) {
+    HMODULE hUser32 = GetModuleHandleW(L"user32.dll");
+    if (hUser32) {
+        typedef UINT (WINAPI *PFN_GetDpiForWindow)(HWND);
+        PFN_GetDpiForWindow pfn = (PFN_GetDpiForWindow)GetProcAddress(hUser32, "GetDpiForWindow");
+        if (pfn) {
+            UINT dpi = pfn(hWnd);
+            if (dpi > 0) return (int)dpi;
+        }
+    }
+    return 96;
+}
+
+static int ScaleForDpi(int value, int dpi) {
+    return MulDiv(value, dpi, 96);
+}
+
 // --- 核心优化：使用微软雅黑 UI + ClearType 抗锯齿字体 ---
-void SetSystemFont(HWND hwndParent) {
-    if (g_hAppFont == NULL) {
+static void SetSystemFont(HWND hwndParent) {
+    if (g_app.hAppFont == NULL) {
+        int dpi = GetWindowDpi(hwndParent);
+        int fontHeight = -ScaleForDpi(14, dpi);
         LOGFONTW lf = {0};
-        lf.lfHeight = -14;                    // 约 10.5pt，比默认 9pt 更清晰
-        lf.lfWeight = FW_NORMAL;              // 普通字重，避免过粗发黑
+        lf.lfHeight = fontHeight;               // 约 10.5pt（按 DPI 缩放）
+        lf.lfWeight = FW_NORMAL;                // 普通字重，避免过粗发黑
         lf.lfCharSet = DEFAULT_CHARSET;
-        lf.lfQuality = CLEARTYPE_QUALITY;     // 启用 ClearType 抗锯齿，消除毛刺
+        lf.lfQuality = CLEARTYPE_QUALITY;       // 启用 ClearType 抗锯齿，消除毛刺
         lf.lfPitchAndFamily = DEFAULT_PITCH | FF_DONTCARE;
         wcscpy_s(lf.lfFaceName, LF_FACESIZE, L"Microsoft YaHei UI");
 
-        g_hAppFont = CreateFontIndirectW(&lf);
+        g_app.hAppFont = CreateFontIndirectW(&lf);
 
         // 如果系统没有微软雅黑，回退到系统消息字体（但保持 ClearType）
-        if (!g_hAppFont) {
+        if (!g_app.hAppFont) {
             NONCLIENTMETRICSW ncm = { sizeof(NONCLIENTMETRICSW) };
             if (SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(NONCLIENTMETRICS), &ncm, 0)) {
                 ncm.lfMessageFont.lfQuality = CLEARTYPE_QUALITY;
-                g_hAppFont = CreateFontIndirectW(&ncm.lfMessageFont);
+                g_app.hAppFont = CreateFontIndirectW(&ncm.lfMessageFont);
             } else {
-                g_hAppFont = (HFONT)GetStockObject(DEFAULT_GUI_FONT);
+                g_app.hAppFont = (HFONT)GetStockObject(DEFAULT_GUI_FONT);
+                g_app.hAppFontIsStock = TRUE;
             }
         }
     }
-    SendMessage(hwndParent, WM_SETFONT, (WPARAM)g_hAppFont, MAKELPARAM(TRUE, 0));
-    EnumChildWindows(hwndParent, EnumChildProc, (LPARAM)g_hAppFont);
+    SendMessage(hwndParent, WM_SETFONT, (WPARAM)g_app.hAppFont, MAKELPARAM(TRUE, 0));
+    EnumChildWindows(hwndParent, EnumChildProc, (LPARAM)g_app.hAppFont);
 }
 
 // --- Tray Icon Helpers ---
-static void CreateTrayIcon() {
-    if (g_tray_icon_added) return;
+static HICON GetAppIcon(void) {
+    if (!g_app.hAppIcon) {
+        g_app.hAppIcon = LoadIconW(GetModuleHandleW(NULL), MAKEINTRESOURCE(IDI_APPICON));
+    }
+    return g_app.hAppIcon;
+}
 
-    memset(&g_nid, 0, sizeof(g_nid));
-    g_nid.cbSize = sizeof(NOTIFYICONDATAW);
-    g_nid.hWnd = g_hMainWindow;
-    g_nid.uID = 1;
-    g_nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
-    g_nid.uCallbackMessage = WM_TRAYICON;
-    g_nid.hIcon = LoadIconW(GetModuleHandleW(NULL), MAKEINTRESOURCE(IDI_APPICON));
-    wcscpy_s(g_nid.szTip, ARRAYSIZE(g_nid.szTip), L"定时闲置关机助手");
+static void CreateTrayIcon() {
+    if (g_app.tray_icon_added) return;
+
+    memset(&g_app.nid, 0, sizeof(g_app.nid));
+    g_app.nid.cbSize = sizeof(NOTIFYICONDATAW);
+    g_app.nid.hWnd = g_app.hMainWindow;
+    g_app.nid.uID = 1;
+    g_app.nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
+    g_app.nid.uCallbackMessage = WM_TRAYICON;
+    g_app.nid.hIcon = GetAppIcon();
+    LoadAppString(IDS_APP_TITLE, g_app.nid.szTip, ARRAYSIZE(g_app.nid.szTip));
 
     // 清理可能残留的幽灵图标（异常退出时）
-    Shell_NotifyIconW(NIM_DELETE, &g_nid);
+    Shell_NotifyIconW(NIM_DELETE, &g_app.nid);
 
-    if (Shell_NotifyIconW(NIM_ADD, &g_nid)) {
+    if (Shell_NotifyIconW(NIM_ADD, &g_app.nid)) {
         // 启用 v4 行为，确保 WM_LBUTTONDBLCLK / WM_RBUTTONUP 回调正常
-        g_nid.uVersion = NOTIFYICON_VERSION_4;
-        Shell_NotifyIconW(NIM_SETVERSION, &g_nid);
+        g_app.nid.uVersion = NOTIFYICON_VERSION_4;
+        Shell_NotifyIconW(NIM_SETVERSION, &g_app.nid);
 
-        g_tray_icon_added = TRUE;
-        g_show_tray_icon_active = TRUE;
+        g_app.tray_icon_added = TRUE;
     } else {
-        g_tray_icon_added = FALSE;
-        g_show_tray_icon_active = FALSE;
+        g_app.tray_icon_added = FALSE;
     }
 }
 
 static void RemoveTrayIcon() {
-    if (g_tray_icon_added) {
-        Shell_NotifyIconW(NIM_DELETE, &g_nid);
-        g_tray_icon_added = FALSE;
+    if (g_app.tray_icon_added) {
+        Shell_NotifyIconW(NIM_DELETE, &g_app.nid);
+        g_app.tray_icon_added = FALSE;
     }
-    g_show_tray_icon_active = FALSE;
 }
 
 void InitTrayIconIfConfigured() {
-    if (g_config.show_tray_icon) {
+    if (g_app.config.show_tray_icon) {
         CreateTrayIcon();
     }
 }
@@ -92,21 +127,32 @@ void CleanupTrayIcon() {
     RemoveTrayIcon();
 }
 
+void EnsureTrayIconVisible() {
+    if (!g_app.tray_icon_added) {
+        CreateTrayIcon();
+    }
+}
+
 static void ShowTrayContextMenu() {
     HMENU hMenu = CreatePopupMenu();
     if (!hMenu) return;
 
-    AppendMenuW(hMenu, MF_STRING, IDM_TRAY_SHOW_MAIN, L"显示主界面");
-    AppendMenuW(hMenu, MF_STRING, IDM_TRAY_SHUTDOWN_NOW, L"立即关机");
-    AppendMenuW(hMenu, MF_STRING | (g_is_shutdown_pending ? MF_ENABLED : MF_GRAYED), IDM_TRAY_CANCEL_SHUTDOWN, L"取消倒计时");
+    WCHAR item[128];
+    LoadAppString(IDS_TRAY_SHOW_MAIN, item, ARRAYSIZE(item));
+    AppendMenuW(hMenu, MF_STRING, IDM_TRAY_SHOW_MAIN, item);
+    LoadAppString(IDS_TRAY_SHUTDOWN_NOW, item, ARRAYSIZE(item));
+    AppendMenuW(hMenu, MF_STRING, IDM_TRAY_SHUTDOWN_NOW, item);
+    LoadAppString(IDS_TRAY_CANCEL, item, ARRAYSIZE(item));
+    AppendMenuW(hMenu, MF_STRING | (g_app.is_shutdown_pending ? MF_ENABLED : MF_GRAYED), IDM_TRAY_CANCEL_SHUTDOWN, item);
     AppendMenuW(hMenu, MF_SEPARATOR, 0, NULL);
-    AppendMenuW(hMenu, MF_STRING, IDM_TRAY_EXIT, L"退出程序");
+    LoadAppString(IDS_TRAY_EXIT, item, ARRAYSIZE(item));
+    AppendMenuW(hMenu, MF_STRING, IDM_TRAY_EXIT, item);
 
     POINT pt;
     GetCursorPos(&pt);
-    SetForegroundWindow(g_hMainWindow);    // 菜单前必须置前
-    TrackPopupMenu(hMenu, TPM_RIGHTBUTTON, pt.x, pt.y, 0, g_hMainWindow, NULL);
-    PostMessage(g_hMainWindow, WM_NULL, 0, 0);   // 防菜单卡死（Win7 必需）
+    SetForegroundWindow(g_app.hMainWindow);    // 菜单前必须置前
+    TrackPopupMenu(hMenu, TPM_RIGHTBUTTON, pt.x, pt.y, 0, g_app.hMainWindow, NULL);
+    PostMessage(g_app.hMainWindow, WM_NULL, 0, 0);   // 防菜单卡死（Win7 必需）
     DestroyMenu(hMenu);
 }
 
@@ -115,227 +161,300 @@ static void FormatMinutesToHMS(long total_minutes, WCHAR* buf, size_t cch) {
     if (total_minutes < 0) total_minutes = 0;
     long hours = total_minutes / 60;
     long mins = total_minutes % 60;
+    WCHAR fmt[64];
     if (hours > 0) {
-        swprintf_s(buf, cch, L"%ld 小时 %ld 分", hours, mins);
+        LoadAppString(IDS_FMT_HOURS_MIN, fmt, ARRAYSIZE(fmt));
+        swprintf_s(buf, cch, fmt, hours, mins);
     } else {
-        swprintf_s(buf, cch, L"%ld 分", mins);
+        LoadAppString(IDS_FMT_MINS, fmt, ARRAYSIZE(fmt));
+        swprintf_s(buf, cch, fmt, mins);
     }
 }
 
 static void UpdateStatusText() {
-    if (!g_hMainWindow) return;
+    if (!g_app.hMainWindow) return;
 
     WCHAR timed_part[128];
     WCHAR idle_part[128];
     WCHAR countdown_part[128];
 
     // 定时关机状态
-    if (g_config.enable_timed_shutdown) {
+    if (g_app.config.enable_timed_shutdown) {
         SYSTEMTIME st;
         GetLocalTime(&st);
         long now_sec = st.wHour * 3600L + st.wMinute * 60L + st.wSecond;
-        long sched_sec = g_config.shutdown_hour * 3600L + g_config.shutdown_minute * 60L;
+        long sched_sec = g_app.config.shutdown_hour * 3600L + g_app.config.shutdown_minute * 60L;
         long remain_sec = sched_sec - now_sec;
         if (remain_sec < 0) remain_sec += 24L * 3600L;
 
         WCHAR remain_str[64];
         FormatMinutesToHMS(remain_sec / 60, remain_str, ARRAYSIZE(remain_str));
-        swprintf_s(timed_part, ARRAYSIZE(timed_part),
-                   L"定时关机：已启用，%02d:%02d 触发（剩余 %ls）",
-                   g_config.shutdown_hour, g_config.shutdown_minute, remain_str);
+        WCHAR fmt[128];
+        LoadAppString(IDS_STATUS_TIMED_ON, fmt, ARRAYSIZE(fmt));
+        swprintf_s(timed_part, ARRAYSIZE(timed_part), fmt,
+                   g_app.config.shutdown_hour, g_app.config.shutdown_minute, remain_str);
     } else {
-        swprintf_s(timed_part, ARRAYSIZE(timed_part), L"定时关机：未启用");
+        LoadAppString(IDS_STATUS_TIMED_OFF, timed_part, ARRAYSIZE(timed_part));
     }
 
     // 闲置关机状态
-    if (g_config.enable_idle_shutdown && g_config.idle_minutes > 0) {
-        DWORD idle_ms = GetIdleTime();
-        long idle_min = (long)(idle_ms / 60000UL);
-        swprintf_s(idle_part, ARRAYSIZE(idle_part),
-                   L"闲置关机：已启用，阈值 %d 分钟，当前已闲置 %ld 分钟",
-                   g_config.idle_minutes, idle_min);
+    if (g_app.config.enable_idle_shutdown && g_app.config.idle_minutes > 0) {
+        ULONGLONG idle_ms = GetIdleTime();
+        ULONGLONG idle_min = idle_ms / 60000ULL;
+        WCHAR fmt[128];
+        LoadAppString(IDS_STATUS_IDLE_ON, fmt, ARRAYSIZE(fmt));
+        swprintf_s(idle_part, ARRAYSIZE(idle_part), fmt,
+                   g_app.config.idle_minutes, idle_min);
     } else {
-        swprintf_s(idle_part, ARRAYSIZE(idle_part), L"闲置关机：未启用");
+        LoadAppString(IDS_STATUS_IDLE_OFF, idle_part, ARRAYSIZE(idle_part));
     }
 
     // 倒计时状态
-    if (g_is_shutdown_pending) {
-        swprintf_s(countdown_part, ARRAYSIZE(countdown_part),
-                   L"倒计时：进行中（%d 秒内关机）", g_config.countdown_seconds);
+    if (g_app.is_shutdown_pending) {
+        WCHAR fmt[128];
+        LoadAppString(IDS_STATUS_COUNTDOWN_ON, fmt, ARRAYSIZE(fmt));
+        swprintf_s(countdown_part, ARRAYSIZE(countdown_part), fmt, g_app.config.countdown_seconds);
     } else {
-        swprintf_s(countdown_part, ARRAYSIZE(countdown_part), L"倒计时：未进行");
+        LoadAppString(IDS_STATUS_COUNTDOWN_OFF, countdown_part, ARRAYSIZE(countdown_part));
     }
 
-    swprintf_s(g_status_text, ARRAYSIZE(g_status_text),
-               L"%ls\r\n%ls\r\n%ls", timed_part, idle_part, countdown_part);
+    WCHAR linesFmt[64];
+    LoadAppString(IDS_FMT_STATUS_LINES, linesFmt, ARRAYSIZE(linesFmt));
+    swprintf_s(g_app.status_text, ARRAYSIZE(g_app.status_text),
+               linesFmt, timed_part, idle_part, countdown_part);
 
-    SetDlgItemTextW(g_hMainWindow, IDC_STATIC_STATUS, g_status_text);
+    SetDlgItemTextW(g_app.hMainWindow, IDC_STATIC_STATUS, g_app.status_text);
 }
 
 // --- GUI Functions ---
 void ApplyConfigToGUI() {
-    if (!g_hMainWindow) return;
+    if (!g_app.hMainWindow) return;
 
-    SendMessage(GetDlgItem(g_hMainWindow, IDC_CHK_AUTORUN), BM_SETCHECK, g_config.enable_autorun ? BST_CHECKED : BST_UNCHECKED, 0);
-    SendMessage(GetDlgItem(g_hMainWindow, IDC_CHK_TIMED_SHUTDOWN), BM_SETCHECK, g_config.enable_timed_shutdown ? BST_CHECKED : BST_UNCHECKED, 0);
-    SendMessage(GetDlgItem(g_hMainWindow, IDC_CHK_IDLE_SHUTDOWN), BM_SETCHECK, g_config.enable_idle_shutdown ? BST_CHECKED : BST_UNCHECKED, 0);
-    SendMessage(GetDlgItem(g_hMainWindow, IDC_CHK_HIDE_MAIN_WINDOW), BM_SETCHECK, g_config.hide_main_window ? BST_CHECKED : BST_UNCHECKED, 0);
-    SendMessage(GetDlgItem(g_hMainWindow, IDC_CHK_SHOW_TRAY_ICON), BM_SETCHECK, g_config.show_tray_icon ? BST_CHECKED : BST_UNCHECKED, 0);
+    SendMessage(GetDlgItem(g_app.hMainWindow, IDC_CHK_AUTORUN), BM_SETCHECK, g_app.config.enable_autorun ? BST_CHECKED : BST_UNCHECKED, 0);
+    SendMessage(GetDlgItem(g_app.hMainWindow, IDC_CHK_TIMED_SHUTDOWN), BM_SETCHECK, g_app.config.enable_timed_shutdown ? BST_CHECKED : BST_UNCHECKED, 0);
+    SendMessage(GetDlgItem(g_app.hMainWindow, IDC_CHK_IDLE_SHUTDOWN), BM_SETCHECK, g_app.config.enable_idle_shutdown ? BST_CHECKED : BST_UNCHECKED, 0);
+    SendMessage(GetDlgItem(g_app.hMainWindow, IDC_CHK_HIDE_MAIN_WINDOW), BM_SETCHECK, g_app.config.hide_main_window ? BST_CHECKED : BST_UNCHECKED, 0);
+    SendMessage(GetDlgItem(g_app.hMainWindow, IDC_CHK_SHOW_TRAY_ICON), BM_SETCHECK, g_app.config.show_tray_icon ? BST_CHECKED : BST_UNCHECKED, 0);
 
     WCHAR szTime[16];
-    swprintf_s(szTime, ARRAYSIZE(szTime), L"%02d", g_config.shutdown_hour);
-    SetDlgItemTextW(g_hMainWindow, IDC_EDIT_SHUTDOWN_HOUR, szTime);
-    swprintf_s(szTime, ARRAYSIZE(szTime), L"%02d", g_config.shutdown_minute);
-    SetDlgItemTextW(g_hMainWindow, IDC_EDIT_SHUTDOWN_MINUTE, szTime);
-    swprintf_s(szTime, ARRAYSIZE(szTime), L"%d", g_config.idle_minutes);
-    SetDlgItemTextW(g_hMainWindow, IDC_EDIT_IDLE_MINUTES, szTime);
-    swprintf_s(szTime, ARRAYSIZE(szTime), L"%d", g_config.countdown_seconds);
-    SetDlgItemTextW(g_hMainWindow, IDC_EDIT_COUNTDOWN_SECONDS, szTime);
+    swprintf_s(szTime, ARRAYSIZE(szTime), L"%02d", g_app.config.shutdown_hour);
+    SetDlgItemTextW(g_app.hMainWindow, IDC_EDIT_SHUTDOWN_HOUR, szTime);
+    swprintf_s(szTime, ARRAYSIZE(szTime), L"%02d", g_app.config.shutdown_minute);
+    SetDlgItemTextW(g_app.hMainWindow, IDC_EDIT_SHUTDOWN_MINUTE, szTime);
+    swprintf_s(szTime, ARRAYSIZE(szTime), L"%d", g_app.config.idle_minutes);
+    SetDlgItemTextW(g_app.hMainWindow, IDC_EDIT_IDLE_MINUTES, szTime);
+    swprintf_s(szTime, ARRAYSIZE(szTime), L"%d", g_app.config.countdown_seconds);
+    SetDlgItemTextW(g_app.hMainWindow, IDC_EDIT_COUNTDOWN_SECONDS, szTime);
 
-    InvalidateRect(g_hMainWindow, NULL, TRUE);
-    UpdateWindow(g_hMainWindow);
+    InvalidateRect(g_app.hMainWindow, NULL, TRUE);
+    UpdateWindow(g_app.hMainWindow);
 
-    // 立即刷新状态栏初始文字（g_hMainWindow 已赋值，安全）
+    // 立即刷新状态栏初始文字（g_app.hMainWindow 已赋值，安全）
     UpdateStatusText();
 }
 
 void GetConfigFromGUI() {
-    g_config.enable_autorun = (SendMessage(GetDlgItem(g_hMainWindow, IDC_CHK_AUTORUN), BM_GETCHECK, 0, 0) == BST_CHECKED);
-    g_config.enable_timed_shutdown = (SendMessage(GetDlgItem(g_hMainWindow, IDC_CHK_TIMED_SHUTDOWN), BM_GETCHECK, 0, 0) == BST_CHECKED);
-    g_config.enable_idle_shutdown = (SendMessage(GetDlgItem(g_hMainWindow, IDC_CHK_IDLE_SHUTDOWN), BM_GETCHECK, 0, 0) == BST_CHECKED);
-    g_config.hide_main_window = (SendMessage(GetDlgItem(g_hMainWindow, IDC_CHK_HIDE_MAIN_WINDOW), BM_GETCHECK, 0, 0) == BST_CHECKED);
-    g_config.show_tray_icon = (SendMessage(GetDlgItem(g_hMainWindow, IDC_CHK_SHOW_TRAY_ICON), BM_GETCHECK, 0, 0) == BST_CHECKED);
+    if (!g_app.hMainWindow) return;
+    g_app.config.enable_autorun = (SendMessage(GetDlgItem(g_app.hMainWindow, IDC_CHK_AUTORUN), BM_GETCHECK, 0, 0) == BST_CHECKED);
+    g_app.config.enable_timed_shutdown = (SendMessage(GetDlgItem(g_app.hMainWindow, IDC_CHK_TIMED_SHUTDOWN), BM_GETCHECK, 0, 0) == BST_CHECKED);
+    g_app.config.enable_idle_shutdown = (SendMessage(GetDlgItem(g_app.hMainWindow, IDC_CHK_IDLE_SHUTDOWN), BM_GETCHECK, 0, 0) == BST_CHECKED);
+    g_app.config.hide_main_window = (SendMessage(GetDlgItem(g_app.hMainWindow, IDC_CHK_HIDE_MAIN_WINDOW), BM_GETCHECK, 0, 0) == BST_CHECKED);
+    g_app.config.show_tray_icon = (SendMessage(GetDlgItem(g_app.hMainWindow, IDC_CHK_SHOW_TRAY_ICON), BM_GETCHECK, 0, 0) == BST_CHECKED);
 
     WCHAR szTime[16];
-    GetDlgItemTextW(g_hMainWindow, IDC_EDIT_SHUTDOWN_HOUR, szTime, ARRAYSIZE(szTime));
-    g_config.shutdown_hour = _wtoi(szTime);
-    GetDlgItemTextW(g_hMainWindow, IDC_EDIT_SHUTDOWN_MINUTE, szTime, ARRAYSIZE(szTime));
-    g_config.shutdown_minute = _wtoi(szTime);
-    GetDlgItemTextW(g_hMainWindow, IDC_EDIT_IDLE_MINUTES, szTime, ARRAYSIZE(szTime));
-    g_config.idle_minutes = _wtoi(szTime);
-    GetDlgItemTextW(g_hMainWindow, IDC_EDIT_COUNTDOWN_SECONDS, szTime, ARRAYSIZE(szTime));
-    g_config.countdown_seconds = _wtoi(szTime);
+    GetDlgItemTextW(g_app.hMainWindow, IDC_EDIT_SHUTDOWN_HOUR, szTime, ARRAYSIZE(szTime));
+    g_app.config.shutdown_hour = _wtoi(szTime);
+    GetDlgItemTextW(g_app.hMainWindow, IDC_EDIT_SHUTDOWN_MINUTE, szTime, ARRAYSIZE(szTime));
+    g_app.config.shutdown_minute = _wtoi(szTime);
+    GetDlgItemTextW(g_app.hMainWindow, IDC_EDIT_IDLE_MINUTES, szTime, ARRAYSIZE(szTime));
+    g_app.config.idle_minutes = _wtoi(szTime);
+    GetDlgItemTextW(g_app.hMainWindow, IDC_EDIT_COUNTDOWN_SECONDS, szTime, ARRAYSIZE(szTime));
+    g_app.config.countdown_seconds = _wtoi(szTime);
+
+    // 钳制非法输入，避免溢出与异常行为
+    if (g_app.config.shutdown_hour < SHUTDOWN_HOUR_MIN) g_app.config.shutdown_hour = SHUTDOWN_HOUR_MIN;
+    if (g_app.config.shutdown_hour > SHUTDOWN_HOUR_MAX) g_app.config.shutdown_hour = SHUTDOWN_HOUR_MAX;
+    if (g_app.config.shutdown_minute < SHUTDOWN_MINUTE_MIN) g_app.config.shutdown_minute = SHUTDOWN_MINUTE_MIN;
+    if (g_app.config.shutdown_minute > SHUTDOWN_MINUTE_MAX) g_app.config.shutdown_minute = SHUTDOWN_MINUTE_MAX;
+    if (g_app.config.idle_minutes < 0) g_app.config.idle_minutes = 0;
+    if (g_app.config.idle_minutes > IDLE_MINUTES_MAX) g_app.config.idle_minutes = IDLE_MINUTES_MAX;
+    if (g_app.config.countdown_seconds < COUNTDOWN_MIN_SECONDS) g_app.config.countdown_seconds = COUNTDOWN_MIN_SECONDS;
+    if (g_app.config.countdown_seconds > COUNTDOWN_MAX_SECONDS) g_app.config.countdown_seconds = COUNTDOWN_MAX_SECONDS;
 }
 
 // --- Main Window Procedure ---
 LRESULT CALLBACK MainWindowProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     switch (msg) {
         case WM_CREATE: {
-            g_hMainWindow = hWnd;
-            int yPos = 20;
-            const int lineSpacing = 35; 
-            const int labelWidth = 120;
-            const int checkboxColX = 145;
-            const int editWidthSmall = 35;
-            const int editWidthLarge = 60;
-            const int buttonWidth = 80; 
-            const int buttonHeight = 28;
-            const int buttonHorizontalSpacing = 8;
+            g_app.hMainWindow = hWnd;
+            int dpi = GetWindowDpi(hWnd);
+            int yPos = ScaleForDpi(20, dpi);
+            const int lineSpacing = ScaleForDpi(35, dpi);
+            const int labelWidth = ScaleForDpi(120, dpi);
+            const int checkboxColX = ScaleForDpi(145, dpi);
+            const int editWidthSmall = ScaleForDpi(35, dpi);
+            const int editWidthLarge = ScaleForDpi(60, dpi);
+            const int buttonWidth = ScaleForDpi(80, dpi);
+            const int buttonHeight = ScaleForDpi(28, dpi);
+            const int buttonHorizontalSpacing = ScaleForDpi(8, dpi);
+            const int labelHeight = ScaleForDpi(20, dpi);
+            const int editHeight = ScaleForDpi(22, dpi);
+            const int chkWidth = ScaleForDpi(60, dpi);
+            const int chkWidthSmall = ScaleForDpi(50, dpi);
+            RECT clientRect = {0};
+
+            // 控件文案统一从字符串表加载（本地化）
+            WCHAR lblAutorun[64], lblTimed[64], lblIdle[64], lblCountdown[64];
+            WCHAR lblHide[64], lblTray[64], lblEnabled[32], lblYes[32];
+            WCHAR lblMinutes[32], lblSeconds[32], lblColon[8];
+            WCHAR btnSave[64], btnShutdown[64], btnHide[64], btnExit[64];
+            WCHAR statusReady[128];
+            LoadAppString(IDS_LABEL_AUTORUN, lblAutorun, ARRAYSIZE(lblAutorun));
+            LoadAppString(IDS_LABEL_TIMED, lblTimed, ARRAYSIZE(lblTimed));
+            LoadAppString(IDS_LABEL_IDLE, lblIdle, ARRAYSIZE(lblIdle));
+            LoadAppString(IDS_LABEL_COUNTDOWN, lblCountdown, ARRAYSIZE(lblCountdown));
+            LoadAppString(IDS_LABEL_HIDE, lblHide, ARRAYSIZE(lblHide));
+            LoadAppString(IDS_LABEL_TRAY, lblTray, ARRAYSIZE(lblTray));
+            LoadAppString(IDS_LABEL_ENABLED, lblEnabled, ARRAYSIZE(lblEnabled));
+            LoadAppString(IDS_LABEL_YES, lblYes, ARRAYSIZE(lblYes));
+            LoadAppString(IDS_LABEL_MINUTES, lblMinutes, ARRAYSIZE(lblMinutes));
+            LoadAppString(IDS_LABEL_SECONDS, lblSeconds, ARRAYSIZE(lblSeconds));
+            LoadAppString(IDS_LABEL_COLON, lblColon, ARRAYSIZE(lblColon));
+            LoadAppString(IDS_BTN_SAVE, btnSave, ARRAYSIZE(btnSave));
+            LoadAppString(IDS_BTN_SHUTDOWN_NOW, btnShutdown, ARRAYSIZE(btnShutdown));
+            LoadAppString(IDS_BTN_HIDE, btnHide, ARRAYSIZE(btnHide));
+            LoadAppString(IDS_BTN_EXIT, btnExit, ARRAYSIZE(btnExit));
+            LoadAppString(IDS_STATUS_READY, statusReady, ARRAYSIZE(statusReady));
 
             // 1. 开机启动
-            CreateWindowW(L"STATIC", L"开机启动:", WS_VISIBLE | WS_CHILD | SS_CENTERIMAGE, 20, yPos, labelWidth, 20, hWnd, NULL, NULL, NULL);
-            CreateWindowW(L"BUTTON", L"启用", WS_VISIBLE | WS_CHILD | BS_AUTOCHECKBOX, checkboxColX, yPos, 60, 20, hWnd, (HMENU)IDC_CHK_AUTORUN, NULL, NULL);
+            CreateWindowW(L"STATIC", lblAutorun, WS_VISIBLE | WS_CHILD | SS_CENTERIMAGE, ScaleForDpi(20, dpi), yPos, labelWidth, labelHeight, hWnd, NULL, NULL, NULL);
+            CreateWindowW(L"BUTTON", lblEnabled, WS_VISIBLE | WS_CHILD | WS_TABSTOP | BS_AUTOCHECKBOX, checkboxColX, yPos, chkWidth, labelHeight, hWnd, (HMENU)(INT_PTR)IDC_CHK_AUTORUN, NULL, NULL);
             yPos += lineSpacing;
 
             // 2. 定时关机
-            CreateWindowW(L"STATIC", L"定时关机:", WS_VISIBLE | WS_CHILD | SS_CENTERIMAGE, 20, yPos, labelWidth, 20, hWnd, NULL, NULL, NULL);
-            CreateWindowW(L"BUTTON", L"启用", WS_VISIBLE | WS_CHILD | BS_AUTOCHECKBOX, checkboxColX, yPos, 60, 20, hWnd, (HMENU)IDC_CHK_TIMED_SHUTDOWN, NULL, NULL);
-            CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_VISIBLE | WS_CHILD | ES_NUMBER | ES_CENTER, checkboxColX + 65, yPos, editWidthSmall, 22, hWnd, (HMENU)IDC_EDIT_SHUTDOWN_HOUR, NULL, NULL);
-            CreateWindowW(L"STATIC", L":", WS_VISIBLE | WS_CHILD | SS_CENTERIMAGE | SS_CENTER, checkboxColX + 100, yPos, 10, 20, hWnd, NULL, NULL, NULL);
-            CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_VISIBLE | WS_CHILD | ES_NUMBER | ES_CENTER, checkboxColX + 115, yPos, editWidthSmall, 22, hWnd, (HMENU)IDC_EDIT_SHUTDOWN_MINUTE, NULL, NULL);
+            CreateWindowW(L"STATIC", lblTimed, WS_VISIBLE | WS_CHILD | SS_CENTERIMAGE, ScaleForDpi(20, dpi), yPos, labelWidth, labelHeight, hWnd, NULL, NULL, NULL);
+            CreateWindowW(L"BUTTON", lblEnabled, WS_VISIBLE | WS_CHILD | WS_TABSTOP | BS_AUTOCHECKBOX, checkboxColX, yPos, chkWidth, labelHeight, hWnd, (HMENU)(INT_PTR)IDC_CHK_TIMED_SHUTDOWN, NULL, NULL);
+            CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_VISIBLE | WS_CHILD | WS_TABSTOP | ES_NUMBER | ES_CENTER, checkboxColX + ScaleForDpi(65, dpi), yPos, editWidthSmall, editHeight, hWnd, (HMENU)(INT_PTR)IDC_EDIT_SHUTDOWN_HOUR, NULL, NULL);
+            CreateWindowW(L"STATIC", lblColon, WS_VISIBLE | WS_CHILD | SS_CENTERIMAGE | SS_CENTER, checkboxColX + ScaleForDpi(100, dpi), yPos, ScaleForDpi(10, dpi), labelHeight, hWnd, NULL, NULL, NULL);
+            CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_VISIBLE | WS_CHILD | WS_TABSTOP | ES_NUMBER | ES_CENTER, checkboxColX + ScaleForDpi(115, dpi), yPos, editWidthSmall, editHeight, hWnd, (HMENU)(INT_PTR)IDC_EDIT_SHUTDOWN_MINUTE, NULL, NULL);
             yPos += lineSpacing;
 
             // 3. 闲置关机
-            CreateWindowW(L"STATIC", L"闲置关机:", WS_VISIBLE | WS_CHILD | SS_CENTERIMAGE, 20, yPos, labelWidth, 20, hWnd, NULL, NULL, NULL);
-            CreateWindowW(L"BUTTON", L"启用", WS_VISIBLE | WS_CHILD | BS_AUTOCHECKBOX, checkboxColX, yPos, 60, 20, hWnd, (HMENU)IDC_CHK_IDLE_SHUTDOWN, NULL, NULL);
-            CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_VISIBLE | WS_CHILD | ES_NUMBER | ES_CENTER, checkboxColX + 65, yPos, editWidthLarge, 22, hWnd, (HMENU)IDC_EDIT_IDLE_MINUTES, NULL, NULL);
-            CreateWindowW(L"STATIC", L"分钟", WS_VISIBLE | WS_CHILD | SS_CENTERIMAGE, checkboxColX + 130, yPos, 40, 20, hWnd, NULL, NULL, NULL);
+            CreateWindowW(L"STATIC", lblIdle, WS_VISIBLE | WS_CHILD | SS_CENTERIMAGE, ScaleForDpi(20, dpi), yPos, labelWidth, labelHeight, hWnd, NULL, NULL, NULL);
+            CreateWindowW(L"BUTTON", lblEnabled, WS_VISIBLE | WS_CHILD | WS_TABSTOP | BS_AUTOCHECKBOX, checkboxColX, yPos, chkWidth, labelHeight, hWnd, (HMENU)(INT_PTR)IDC_CHK_IDLE_SHUTDOWN, NULL, NULL);
+            CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_VISIBLE | WS_CHILD | WS_TABSTOP | ES_NUMBER | ES_CENTER, checkboxColX + ScaleForDpi(65, dpi), yPos, editWidthLarge, editHeight, hWnd, (HMENU)(INT_PTR)IDC_EDIT_IDLE_MINUTES, NULL, NULL);
+            CreateWindowW(L"STATIC", lblMinutes, WS_VISIBLE | WS_CHILD | SS_CENTERIMAGE, checkboxColX + ScaleForDpi(130, dpi), yPos, ScaleForDpi(40, dpi), labelHeight, hWnd, NULL, NULL, NULL);
             yPos += lineSpacing;
 
             // 4. 倒计时
-            CreateWindowW(L"STATIC", L"关机倒计时:", WS_VISIBLE | WS_CHILD | SS_CENTERIMAGE, 20, yPos, labelWidth, 20, hWnd, NULL, NULL, NULL);
-            CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_VISIBLE | WS_CHILD | ES_NUMBER | ES_CENTER, checkboxColX, yPos, editWidthLarge, 22, hWnd, (HMENU)IDC_EDIT_COUNTDOWN_SECONDS, NULL, NULL);
-            CreateWindowW(L"STATIC", L"秒", WS_VISIBLE | WS_CHILD | SS_CENTERIMAGE, checkboxColX + 65, yPos, 40, 20, hWnd, NULL, NULL, NULL);
+            CreateWindowW(L"STATIC", lblCountdown, WS_VISIBLE | WS_CHILD | SS_CENTERIMAGE, ScaleForDpi(20, dpi), yPos, labelWidth, labelHeight, hWnd, NULL, NULL, NULL);
+            CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_VISIBLE | WS_CHILD | WS_TABSTOP | ES_NUMBER | ES_CENTER, checkboxColX, yPos, editWidthLarge, editHeight, hWnd, (HMENU)(INT_PTR)IDC_EDIT_COUNTDOWN_SECONDS, NULL, NULL);
+            CreateWindowW(L"STATIC", lblSeconds, WS_VISIBLE | WS_CHILD | SS_CENTERIMAGE, checkboxColX + ScaleForDpi(65, dpi), yPos, ScaleForDpi(40, dpi), labelHeight, hWnd, NULL, NULL, NULL);
             yPos += lineSpacing;
 
             // 5. 隐藏界面
-            CreateWindowW(L"STATIC", L"启动时隐藏界面:", WS_VISIBLE | WS_CHILD | SS_CENTERIMAGE, 20, yPos, labelWidth, 20, hWnd, NULL, NULL, NULL);
-            CreateWindowW(L"BUTTON", L"是", WS_VISIBLE | WS_CHILD | BS_AUTOCHECKBOX, checkboxColX, yPos, 50, 20, hWnd, (HMENU)IDC_CHK_HIDE_MAIN_WINDOW, NULL, NULL);
+            CreateWindowW(L"STATIC", lblHide, WS_VISIBLE | WS_CHILD | SS_CENTERIMAGE, ScaleForDpi(20, dpi), yPos, labelWidth, labelHeight, hWnd, NULL, NULL, NULL);
+            CreateWindowW(L"BUTTON", lblYes, WS_VISIBLE | WS_CHILD | WS_TABSTOP | BS_AUTOCHECKBOX, checkboxColX, yPos, chkWidthSmall, labelHeight, hWnd, (HMENU)(INT_PTR)IDC_CHK_HIDE_MAIN_WINDOW, NULL, NULL);
             yPos += lineSpacing;
 
             // 6. 显示托盘图标
-            CreateWindowW(L"STATIC", L"显示托盘图标:", WS_VISIBLE | WS_CHILD | SS_CENTERIMAGE, 20, yPos, labelWidth, 20, hWnd, NULL, NULL, NULL);
-            CreateWindowW(L"BUTTON", L"是", WS_VISIBLE | WS_CHILD | BS_AUTOCHECKBOX, checkboxColX, yPos, 50, 20, hWnd, (HMENU)IDC_CHK_SHOW_TRAY_ICON, NULL, NULL);
-            yPos += lineSpacing + 15;
+            CreateWindowW(L"STATIC", lblTray, WS_VISIBLE | WS_CHILD | SS_CENTERIMAGE, ScaleForDpi(20, dpi), yPos, labelWidth, labelHeight, hWnd, NULL, NULL, NULL);
+            CreateWindowW(L"BUTTON", lblYes, WS_VISIBLE | WS_CHILD | WS_TABSTOP | BS_AUTOCHECKBOX, checkboxColX, yPos, chkWidthSmall, labelHeight, hWnd, (HMENU)(INT_PTR)IDC_CHK_SHOW_TRAY_ICON, NULL, NULL);
+            yPos += lineSpacing + ScaleForDpi(15, dpi);
 
             // 7. 按钮区域
-            RECT clientRect;
             GetClientRect(hWnd, &clientRect);
             int windowWidth = clientRect.right - clientRect.left;
             int totalButtonsWidth = (buttonWidth * 4) + (buttonHorizontalSpacing * 3);
             int btnX = (windowWidth - totalButtonsWidth) / 2;
 
-            CreateWindowW(L"BUTTON", L"保存设置", WS_VISIBLE | WS_CHILD | BS_PUSHBUTTON, btnX, yPos, buttonWidth, buttonHeight, hWnd, (HMENU)IDC_BTN_SAVE_SETTINGS, NULL, NULL);
+            CreateWindowW(L"BUTTON", btnSave, WS_VISIBLE | WS_CHILD | WS_TABSTOP | BS_PUSHBUTTON, btnX, yPos, buttonWidth, buttonHeight, hWnd, (HMENU)(INT_PTR)IDC_BTN_SAVE_SETTINGS, NULL, NULL);
             btnX += buttonWidth + buttonHorizontalSpacing;
-            CreateWindowW(L"BUTTON", L"立即关机", WS_VISIBLE | WS_CHILD | BS_PUSHBUTTON, btnX, yPos, buttonWidth, buttonHeight, hWnd, (HMENU)IDC_BTN_SHUTDOWN_NOW, NULL, NULL);
+            CreateWindowW(L"BUTTON", btnShutdown, WS_VISIBLE | WS_CHILD | WS_TABSTOP | BS_PUSHBUTTON, btnX, yPos, buttonWidth, buttonHeight, hWnd, (HMENU)(INT_PTR)IDC_BTN_SHUTDOWN_NOW, NULL, NULL);
             btnX += buttonWidth + buttonHorizontalSpacing;
-            CreateWindowW(L"BUTTON", L"隐藏后台", WS_VISIBLE | WS_CHILD | BS_PUSHBUTTON, btnX, yPos, buttonWidth, buttonHeight, hWnd, (HMENU)IDC_BTN_HIDE_PROGRAM, NULL, NULL);
+            CreateWindowW(L"BUTTON", btnHide, WS_VISIBLE | WS_CHILD | WS_TABSTOP | BS_PUSHBUTTON, btnX, yPos, buttonWidth, buttonHeight, hWnd, (HMENU)(INT_PTR)IDC_BTN_HIDE_PROGRAM, NULL, NULL);
             btnX += buttonWidth + buttonHorizontalSpacing;
-            CreateWindowW(L"BUTTON", L"退出程序", WS_VISIBLE | WS_CHILD | BS_PUSHBUTTON, btnX, yPos, buttonWidth, buttonHeight, hWnd, (HMENU)IDC_BTN_EXIT_APP, NULL, NULL);
-            yPos += buttonHeight + 15;
+            CreateWindowW(L"BUTTON", btnExit, WS_VISIBLE | WS_CHILD | WS_TABSTOP | BS_PUSHBUTTON, btnX, yPos, buttonWidth, buttonHeight, hWnd, (HMENU)(INT_PTR)IDC_BTN_EXIT_APP, NULL, NULL);
+            yPos += buttonHeight + ScaleForDpi(15, dpi);
 
             // 8. 状态栏（三行，SS_LEFT 支持 \r\n 换行）
-            CreateWindowExW(WS_EX_CLIENTEDGE, L"STATIC", L"状态：就绪", 
+            CreateWindowExW(WS_EX_CLIENTEDGE, L"STATIC", statusReady,
                 WS_VISIBLE | WS_CHILD | SS_LEFT | SS_NOPREFIX,
-                20, yPos, windowWidth - 40, 60, hWnd, (HMENU)IDC_STATIC_STATUS, NULL, NULL);
+                ScaleForDpi(20, dpi), yPos, windowWidth - ScaleForDpi(40, dpi), ScaleForDpi(60, dpi), hWnd, (HMENU)(INT_PTR)IDC_STATIC_STATUS, NULL, NULL);
 
             SetSystemFont(hWnd);
 
             // 状态栏每秒刷新（定时器归主窗口，WM_DESTROY 中 Kill）
-            SetTimer(hWnd, IDT_TIMER_UPDATE_STATUS, 1000, NULL);
+            SetTimer(hWnd, IDT_TIMER_UPDATE_STATUS, TIMER_UPDATE_STATUS_MS, NULL);
+
+            // 快捷键 Ctrl+Alt+Q 唤出主窗口（无托盘时也能找回）
+            RegisterHotKey(hWnd, ID_HOTKEY_SHOW_MAIN, MOD_CONTROL | MOD_ALT, 'Q');
             break;
         }
 
         case WM_COMMAND: {
             int wmId = LOWORD(wParam);
             switch (wmId) {
-                case IDC_BTN_SAVE_SETTINGS:
+                case IDC_BTN_SAVE_SETTINGS: {
                     GetConfigFromGUI();
-                    SaveConfig(g_config_file_path);
-                    SetAutorun(g_config.enable_autorun);
 
-                    // 托盘图标显隐切换
-                    if (g_config.show_tray_icon && !g_tray_icon_added) {
-                        CreateTrayIcon();
-                    } else if (!g_config.show_tray_icon && g_tray_icon_added) {
-                        RemoveTrayIcon();
+                    // 防止“隐藏界面 + 无托盘”导致无入口
+                    if (g_app.config.hide_main_window && !g_app.config.show_tray_icon) {
+                        ShowResMessage(hWnd, IDS_MSG_HIDE_TRAY_CONFLICT, IDS_TITLE_HINT, MB_OK | MB_ICONWARNING | MB_TOPMOST);
+                        g_app.config.show_tray_icon = TRUE;
+                        SendMessage(GetDlgItem(hWnd, IDC_CHK_SHOW_TRAY_ICON), BM_SETCHECK, BST_CHECKED, 0);
                     }
 
-                    SetShutdownTimers(); 
-                    UpdateStatusText();
-
-                    BOOL immediate_shutdown_triggered_on_save = FALSE;
-                    if (g_config.enable_timed_shutdown && !g_is_shutdown_pending && !g_shutdown_executed_today) {
-                        SYSTEMTIME st_current_on_save_check;
-                        GetLocalTime(&st_current_on_save_check);
-                        long current_total_seconds_on_save = st_current_on_save_check.wHour * 3600 + st_current_on_save_check.wMinute * 60 + st_current_on_save_check.wSecond;
-                        long scheduled_total_seconds_on_save = g_config.shutdown_hour * 3600 + g_config.shutdown_minute * 60;
-                        long time_diff_seconds_on_save = current_total_seconds_on_save - scheduled_total_seconds_on_save;
-
-                        if (time_diff_seconds_on_save >= 0 && time_diff_seconds_on_save <= 60) {
-                            StartShutdownProcess(g_config.countdown_seconds);
-                            g_shutdown_executed_today = TRUE; 
-                            immediate_shutdown_triggered_on_save = TRUE;
-                            UpdateStatusText();
+                    // 先判断是否需要立即触发（必须在 SetShutdownTimers 之前，
+                    // 否则 SetShutdownTimers 会把 executed_today 置为 TRUE 导致死代码）
+                    BOOL needImmediate = FALSE;
+                    if (g_app.config.enable_timed_shutdown && !g_app.is_shutdown_pending && !g_app.shutdown_executed_today) {
+                        SYSTEMTIME st;
+                        GetLocalTime(&st);
+                        long nowSec = st.wHour * 3600 + st.wMinute * 60 + st.wSecond;
+                        long schedSec = g_app.config.shutdown_hour * 3600 + g_app.config.shutdown_minute * 60;
+                        if (nowSec >= schedSec) {
+                            needImmediate = TRUE;
                         }
                     }
 
-                    if (!immediate_shutdown_triggered_on_save) {
-                        MessageBoxW(hWnd, L"设置已保存并应用！", L"提示", MB_OK | MB_ICONINFORMATION | MB_TOPMOST);
+                    if (!SaveConfig(g_app.config_file_path)) {
+                        DWORD err = GetLastError();
+                        WCHAR fmt[256], msg[512], title[128];
+                        LoadAppString(IDS_FMT_SAVE_FAIL, fmt, ARRAYSIZE(fmt));
+                        LoadAppString(IDS_TITLE_SAVE_FAIL, title, ARRAYSIZE(title));
+                        swprintf_s(msg, ARRAYSIZE(msg), fmt, err);
+                        MessageBoxW(hWnd, msg, title, MB_OK | MB_ICONERROR | MB_TOPMOST);
+                        break;
+                    }
+                    if (!SetAutorun(g_app.config.enable_autorun)) {
+                        ShowResMessage(hWnd, IDS_MSG_AUTORUN_FAIL, IDS_TITLE_WARNING, MB_OK | MB_ICONWARNING | MB_TOPMOST);
+                    }
+
+                    // 托盘图标显隐切换
+                    if (g_app.config.show_tray_icon && !g_app.tray_icon_added) {
+                        CreateTrayIcon();
+                    } else if (!g_app.config.show_tray_icon && g_app.tray_icon_added) {
+                        RemoveTrayIcon();
+                    }
+
+                    SetShutdownTimers();
+                    UpdateStatusText();
+
+                    if (needImmediate) {
+                        EnsureTrayIconVisible();
+                        StartShutdownProcess((UINT)g_app.config.countdown_seconds);
+                        g_app.shutdown_executed_today = TRUE;
+                        UpdateStatusText();
+                    } else {
+                        ShowResMessage(hWnd, IDS_MSG_SAVED, IDS_TITLE_HINT, MB_OK | MB_ICONINFORMATION | MB_TOPMOST);
                     }
                     break;
+                }
                 case IDC_BTN_SHUTDOWN_NOW:
-                    StartShutdownProcess(g_config.countdown_seconds);
+                    GetConfigFromGUI(); // 使用当前编辑框内容，而非上次保存值
+                    EnsureTrayIconVisible();
+                    StartShutdownProcess((UINT)g_app.config.countdown_seconds);
                     UpdateStatusText();
                     break;
                 case IDC_BTN_HIDE_PROGRAM:
@@ -343,15 +462,24 @@ LRESULT CALLBACK MainWindowProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
                     break;
                 case IDC_BTN_EXIT_APP:
                     RemoveTrayIcon();
-                    DestroyWindow(g_hHiddenWindow); 
+                    if (g_app.hMainWindow && g_app.hMainWindow != hWnd) {
+                        DestroyWindow(g_app.hMainWindow);
+                    }
+                    if (g_app.hHiddenWindow) {
+                        DestroyWindow(g_app.hHiddenWindow);
+                    } else {
+                        DestroyWindow(hWnd);
+                    }
                     break;
                 case IDM_TRAY_SHOW_MAIN:
-                    ShowWindow(g_hMainWindow, SW_SHOW);
-                    ShowWindow(g_hMainWindow, SW_RESTORE);
-                    SetForegroundWindow(g_hMainWindow);
+                    ShowWindow(g_app.hMainWindow, SW_SHOW);
+                    ShowWindow(g_app.hMainWindow, SW_RESTORE);
+                    SetForegroundWindow(g_app.hMainWindow);
                     break;
                 case IDM_TRAY_SHUTDOWN_NOW:
-                    StartShutdownProcess(g_config.countdown_seconds);
+                    GetConfigFromGUI(); // 使用当前编辑框内容
+                    EnsureTrayIconVisible();
+                    StartShutdownProcess((UINT)g_app.config.countdown_seconds);
                     UpdateStatusText();
                     break;
                 case IDM_TRAY_CANCEL_SHUTDOWN:
@@ -360,19 +488,32 @@ LRESULT CALLBACK MainWindowProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
                     break;
                 case IDM_TRAY_EXIT:
                     RemoveTrayIcon();
-                    DestroyWindow(g_hHiddenWindow);
+                    if (g_app.hMainWindow) {
+                        DestroyWindow(g_app.hMainWindow);
+                    }
+                    if (g_app.hHiddenWindow) {
+                        DestroyWindow(g_app.hHiddenWindow);
+                    }
                     break;
             }
             break;
         }
 
+        case WM_HOTKEY:
+            if ((int)wParam == ID_HOTKEY_SHOW_MAIN) {
+                ShowWindow(hWnd, SW_SHOW);
+                ShowWindow(hWnd, SW_RESTORE);
+                SetForegroundWindow(hWnd);
+            }
+            break;
+
         case WM_TRAYICON: {
             // 取低 16 位，兼容 Win7 的 v0 回调格式
             UINT uMsg = LOWORD(lParam);
-            if (uMsg == WM_LBUTTONDBLCLK || uMsg == WM_LBUTTONDOWN) {
-                ShowWindow(g_hMainWindow, SW_SHOW);
-                ShowWindow(g_hMainWindow, SW_RESTORE);
-                SetForegroundWindow(g_hMainWindow);
+            if (uMsg == WM_LBUTTONDBLCLK || uMsg == WM_LBUTTONDOWN || uMsg == NIN_KEYSELECT) {
+                ShowWindow(g_app.hMainWindow, SW_SHOW);
+                ShowWindow(g_app.hMainWindow, SW_RESTORE);
+                SetForegroundWindow(g_app.hMainWindow);
             } else if (uMsg == WM_RBUTTONUP || uMsg == WM_CONTEXTMENU) {
                 ShowTrayContextMenu();
             }
@@ -394,16 +535,22 @@ LRESULT CALLBACK MainWindowProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
         }
 
         case WM_CLOSE:
+            if (!g_app.closeHintShown) {
+                g_app.closeHintShown = TRUE;
+                ShowResMessage(hWnd, IDS_MSG_MINIMIZED, IDS_TITLE_HINT, MB_OK | MB_ICONINFORMATION | MB_TOPMOST);
+            }
             ShowWindow(hWnd, SW_HIDE);   // 总是隐藏后台
             return 0;   // 阻止 DefWindowProcW 默认 DestroyWindow，程序继续后台运行
 
         case WM_DESTROY:
             // 主窗口销毁时只清理主窗口资源；托盘生命周期归隐藏窗口（程序锚点）
             KillTimer(hWnd, IDT_TIMER_UPDATE_STATUS);
-            if (g_hAppFont) {
-                DeleteObject(g_hAppFont);
-                g_hAppFont = NULL;
+            UnregisterHotKey(hWnd, ID_HOTKEY_SHOW_MAIN);
+            if (g_app.hAppFont && !g_app.hAppFontIsStock) {
+                DeleteObject(g_app.hAppFont);
             }
+            g_app.hAppFont = NULL;
+            g_app.hAppFontIsStock = FALSE;
             break;
     }
     return DefWindowProcW(hWnd, msg, wParam, lParam);
@@ -413,48 +560,49 @@ LRESULT CALLBACK MainWindowProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
 LRESULT CALLBACK HiddenWindowProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     switch (msg) {
         case WM_CREATE:
-            g_hHiddenWindow = hWnd;
+            g_app.hHiddenWindow = hWnd;
             break;
 
         case WM_TIMER:
             if (LOWORD(wParam) == IDT_TIMER_CHECK_IDLE) {
-                if (g_config.enable_idle_shutdown && !g_is_shutdown_pending) {
-                    DWORD idle_time_ms = GetIdleTime();
-                    DWORD configured_idle_time_ms = (DWORD)g_config.idle_minutes * 60 * 1000;
+                if (g_app.config.enable_idle_shutdown && !g_app.is_shutdown_pending) {
+                    ULONGLONG idle_time_ms = GetIdleTime();
+                    ULONGLONG configured_idle_time_ms = (ULONGLONG)g_app.config.idle_minutes * 60ULL * 1000ULL;
                     if (configured_idle_time_ms > 0 && idle_time_ms >= configured_idle_time_ms) {
-                        StartShutdownProcess(g_config.countdown_seconds);
+                        EnsureTrayIconVisible();
+                        StartShutdownProcess((UINT)g_app.config.countdown_seconds);
                         UpdateStatusText();
                     }
                 }
             } else if (LOWORD(wParam) == IDT_TIMER_CHECK_TIMED_SHUTDOWN) {
                 SYSTEMTIME st;
                 GetLocalTime(&st);
+                DWORD stamp = (DWORD)st.wYear * 10000 + (DWORD)st.wMonth * 100 + (DWORD)st.wDay;
 
                 // Check date change
-                if (g_last_handled_day_for_timed_shutdown == 0) {
-                    g_last_handled_day_for_timed_shutdown = st.wDay;
+                if (g_app.last_handled_date_stamp == 0) {
+                    g_app.last_handled_date_stamp = stamp;
                 }
-                if (st.wDay != g_last_handled_day_for_timed_shutdown) {
-                    g_shutdown_executed_today = FALSE;
-                    g_last_handled_day_for_timed_shutdown = st.wDay;
+                if (stamp != g_app.last_handled_date_stamp) {
+                    g_app.shutdown_executed_today = FALSE;
+                    g_app.last_handled_date_stamp = stamp;
                 }
 
-                // Check timed shutdown
-                if (g_config.enable_timed_shutdown && !g_shutdown_executed_today && !g_is_shutdown_pending) {
+                // Check timed shutdown：计划时刻已过且今天未执行即触发（休眠错过也能补触发）
+                if (g_app.config.enable_timed_shutdown && !g_app.shutdown_executed_today && !g_app.is_shutdown_pending) {
                     long current_total_seconds = st.wHour * 3600 + st.wMinute * 60 + st.wSecond;
-                    long scheduled_total_seconds = g_config.shutdown_hour * 3600 + g_config.shutdown_minute * 60;
-                    long time_diff_seconds = current_total_seconds - scheduled_total_seconds;
-
-                    if (time_diff_seconds >= 0 && time_diff_seconds <= 60) {
-                        StartShutdownProcess(g_config.countdown_seconds);
-                        g_shutdown_executed_today = TRUE;
+                    long scheduled_total_seconds = g_app.config.shutdown_hour * 3600 + g_app.config.shutdown_minute * 60;
+                    if (current_total_seconds >= scheduled_total_seconds) {
+                        EnsureTrayIconVisible();
+                        StartShutdownProcess((UINT)g_app.config.countdown_seconds);
+                        g_app.shutdown_executed_today = TRUE;
                         UpdateStatusText();
                     }
                 }
             } else if (LOWORD(wParam) == IDT_TIMER_SHUTDOWN_COUNTDOWN) {
                 // 系统侧 shutdown -s -t N 已执行关机，这里只清理本地状态
                 KillTimer(hWnd, IDT_TIMER_SHUTDOWN_COUNTDOWN);
-                g_is_shutdown_pending = FALSE;
+                g_app.is_shutdown_pending = FALSE;
                 UpdateStatusText();
                 PostQuitMessage(0);
             }
@@ -465,7 +613,7 @@ LRESULT CALLBACK HiddenWindowProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPa
                 KillTimer(hWnd, IDT_TIMER_CHECK_IDLE);
                 KillTimer(hWnd, IDT_TIMER_CHECK_TIMED_SHUTDOWN);
                 KillTimer(hWnd, IDT_TIMER_SHUTDOWN_COUNTDOWN);
-                g_is_shutdown_pending = FALSE;
+                g_app.is_shutdown_pending = FALSE;
             }
             return 0;
         case WM_QUERYENDSESSION:

@@ -1,0 +1,29 @@
+# Build output
+build/
+out/
+dist/
+*.exe
+*.pdb
+*.ilk
+*.exp
+*.lib
+*.obj
+*.tlog
+*.log
+
+# Local config (per-user)
+config.ini
+*.tmp
+
+# IDE / OS
+.vs/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Signing material (never commit certificates)
+*.pfx
+*.p12
+*.cer
+*.pvk

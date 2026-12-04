@@ -1,7 +1,7 @@
 #ifndef COMMON_H
 #define COMMON_H
 
-#define _WIN32_WINNT 0x0501 // For Windows XP compatibility
+#define _WIN32_WINNT 0x0601 // Windows 7+ (XP 已停止支持；需要 GetTickCount64 / 现代 DPI API)
 // 移除 UNICODE 和 _UNICODE 定义，因为 CMake 已经在编译器参数中定义了它们
 // 避免 warning C4005: macro redefinition
 
@@ -36,23 +36,56 @@ typedef struct {
     BOOL show_tray_icon;
 } AppConfig;
 
+// --- Application Context ---
+typedef BOOL (WINAPI *PFN_GetLastInputInfo)(LPLASTINPUTINFO);
+
+// 所有可变全局状态收敛到单个上下文，便于初始化/清理/测试
+typedef struct {
+    WCHAR config_file_path[MAX_PATH];
+    HWND hMainWindow;
+    HWND hHiddenWindow;
+    HANDLE hMutex;
+    BOOL shutdown_executed_today;
+    BOOL is_shutdown_pending;
+    DWORD last_handled_date_stamp; // YYYYMMDD, 用于跨天/跨月判断
+    AppConfig config;
+    // Tray icon runtime state
+    NOTIFYICONDATAW nid;
+    BOOL tray_icon_added;
+    WCHAR status_text[512];
+    // GUI runtime state (原 gui.c 文件静态变量)
+    HFONT hAppFont;
+    BOOL hAppFontIsStock;
+    HICON hAppIcon;
+    BOOL closeHintShown;
+    // System ops runtime state (原 system_ops.c 文件静态变量)
+    HMODULE hUser32Module;
+    PFN_GetLastInputInfo pfnGetLastInputInfo;
+    // 本地化窗口标题缓冲（生命周期与进程一致）
+    WCHAR windowTitle[128];
+} AppContext;
+
+extern AppContext g_app;
+
+// --- String helper (从资源表加载本地化字符串) ---
+int LoadAppString(int id, WCHAR* buf, int cch);
+
 // --- Tray Icon ---
 #define WM_TRAYICON (WM_APP + 1)
 
-// --- Global Variables (Extern) ---
-extern WCHAR g_config_file_path[MAX_PATH];
-extern HWND g_hMainWindow;
-extern HWND g_hHiddenWindow;
-extern HANDLE g_hMutex;
-extern BOOL g_shutdown_executed_today;
-extern BOOL g_is_shutdown_pending;
-extern WORD g_last_handled_day_for_timed_shutdown;
-extern AppConfig g_config;
+// --- Timer intervals (ms) ---
+#define TIMER_CHECK_IDLE_MS            (30 * 1000)
+#define TIMER_CHECK_TIMED_SHUTDOWN_MS  (60 * 1000)
+#define TIMER_UPDATE_STATUS_MS         (1000)
 
-// Tray icon runtime state
-extern BOOL g_show_tray_icon_active;
-extern NOTIFYICONDATAW g_nid;
-extern BOOL g_tray_icon_added;
-extern WCHAR g_status_text[512];
+// --- Validation limits ---
+#define COUNTDOWN_MIN_SECONDS 0
+#define COUNTDOWN_MAX_SECONDS 86400
+#define IDLE_MINUTES_MIN 1
+#define IDLE_MINUTES_MAX 10080
+#define SHUTDOWN_HOUR_MIN 0
+#define SHUTDOWN_HOUR_MAX 23
+#define SHUTDOWN_MINUTE_MIN 0
+#define SHUTDOWN_MINUTE_MAX 59
 
 #endif // COMMON_H

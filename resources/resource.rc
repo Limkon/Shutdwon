@@ -1,15 +1,82 @@
 // resources/resource.rc
 #include <windows.h>
-#include "../include/resource.h" // 引用头文件以获取 IDI_APPICON 的定义 (101)
+#include "../include/resource.h"
 
 // --- 图标定义 ---
-// 语法: [ID] ICON [文件名]
 // 注意: "app.ico" 必须位于与本 .rc 文件相同的目录 (resources/) 中
 IDI_APPICON ICON "app.ico"
 
-// --- 版本信息 (可选) ---
-// 如果您希望文件属性中显示版本号，可以取消注释以下部分
-/*
+// --- 字符串表（本地化：当前为中文简体） ---
+STRINGTABLE
+BEGIN
+    IDS_APP_TITLE               "定时闲置关机助手"
+    IDS_APP_VERSION             "定时闲置关机助手 v1.0.0"
+    IDS_TRAY_SHOW_MAIN          "显示主界面"
+    IDS_TRAY_SHUTDOWN_NOW       "立即关机"
+    IDS_TRAY_CANCEL             "取消倒计时"
+    IDS_TRAY_EXIT               "退出程序"
+    IDS_FMT_HOURS_MIN           "%ld 小时 %ld 分"
+    IDS_FMT_MINS                "%ld 分"
+    IDS_STATUS_TIMED_ON         "定时关机：已启用，%02d:%02d 触发（剩余 %ls）"
+    IDS_STATUS_TIMED_OFF        "定时关机：未启用"
+    IDS_STATUS_IDLE_ON          "闲置关机：已启用，阈值 %d 分钟，当前已闲置 %llu 分钟"
+    IDS_STATUS_IDLE_OFF         "闲置关机：未启用"
+    IDS_STATUS_COUNTDOWN_ON     "倒计时：进行中（%d 秒内关机）"
+    IDS_STATUS_COUNTDOWN_OFF    "倒计时：未进行"
+    IDS_LABEL_AUTORUN           "开机启动:"
+    IDS_LABEL_ENABLED           "启用"
+    IDS_LABEL_TIMED             "定时关机:"
+    IDS_LABEL_IDLE              "闲置关机:"
+    IDS_LABEL_MINUTES           "分钟"
+    IDS_LABEL_COUNTDOWN         "关机倒计时:"
+    IDS_LABEL_SECONDS           "秒"
+    IDS_LABEL_HIDE              "启动时隐藏界面:"
+    IDS_LABEL_YES               "是"
+    IDS_LABEL_TRAY              "显示托盘图标:"
+    IDS_BTN_SAVE                "保存设置"
+    IDS_BTN_HIDE                "隐藏后台"
+    IDS_STATUS_READY            "状态：就绪"
+    IDS_MSG_HIDE_TRAY_CONFLICT  "“启动时隐藏界面”与“显示托盘图标”不能同时关闭，否则程序将无入口。\n已自动开启托盘图标。"
+    IDS_TITLE_HINT              "提示"
+    IDS_FMT_SAVE_FAIL           "保存配置失败，错误码：%lu\n请检查磁盘空间与文件权限。"
+    IDS_TITLE_SAVE_FAIL         "保存失败"
+    IDS_MSG_AUTORUN_FAIL        "自启设置写入注册表失败，请检查权限后重试。"
+    IDS_TITLE_WARNING           "警告"
+    IDS_MSG_SAVED               "设置已保存并应用！"
+    IDS_MSG_MINIMIZED           "程序已最小化到托盘后台运行。\n如需退出，请右键托盘图标选择“退出程序”，或按 Ctrl+Alt+Q 唤出主窗口。"
+    IDS_MSG_UNHANDLED           "程序发生未预期的错误，即将退出。\n如问题持续出现，请联系开发者并提供复现步骤。"
+    IDS_TITLE_ERROR             "程序错误"
+    IDS_HELP_TEXT               "定时闲置关机助手\n\n用法：ShutdownTray.exe [--help|--version]\n\n  --help     显示本帮助\n  --version  显示版本号\n\n快捷键：Ctrl+Alt+Q 唤出主窗口"
+    IDS_TITLE_HELP              "帮助"
+    IDS_TITLE_ABOUT             "关于"
+    IDS_ERR_NO_PATH             "致命错误：无法确定程序路径！请将程序放置在有效位置。"
+    IDS_TITLE_START_FAIL        "程序启动失败"
+    IDS_ERR_NO_DIR              "致命错误：无法确定程序所在目录！请将程序放置在有效位置。"
+    IDS_ERR_NO_CONFIG_PATH      "致命错误：无法确定配置文件路径！"
+    IDS_FMT_MUTEX_FAIL          "致命错误：无法创建互斥量，错误码：%lu"
+    IDS_ERR_REGISTER_MAIN       "致命错误：无法注册主窗口类！程序将无法运行。"
+    IDS_ERR_REGISTER_HIDDEN     "致命错误：无法注册隐藏窗口类！程序将无法接收定时器消息。"
+    IDS_ERR_CREATE_HIDDEN       "致命错误：无法创建隐藏窗口！程序将无法运行。"
+    IDS_ERR_CREATE_MAIN         "致命错误：无法创建主界面窗口！程序将无法运行。"
+    IDS_MSG_SHUTDOWN_REASON     "系统将在倒计时结束后关机，请保存工作。"
+    IDS_MSG_NO_SYSDIR           "无法确定系统目录，关机命令未执行。"
+    IDS_TITLE_SHUTDOWN_FAIL     "关机命令失败"
+    IDS_MSG_CMD_TOO_LONG        "关机命令过长，执行失败。"
+    IDS_FMT_CREATEPROC_FAIL     "CreateProcess 失败，错误码：%lu\n命令：%ls"
+    IDS_MSG_SHUTDOWN_TIMEOUT    "shutdown.exe 执行超时，已终止。"
+    IDS_FMT_SHUTDOWN_EXIT       "shutdown.exe 返回错误码：%lu\n命令：%ls"
+    IDS_MSG_IDLE_INVALID        "闲置时间无效，已禁用闲置关机！"
+    IDS_TITLE_ERROR_SHORT       "错误"
+    IDS_MSG_TIMED_INVALID       "定时关机时间无效，已禁用定时关机！"
+    IDS_FMT_CONFIG_CREATE_FAIL  "致命错误：无法创建配置文件！请检查程序权限。\n错误码: %lu"
+    IDS_TITLE_CONFIG_FAIL       "配置文件创建失败"
+    IDS_BTN_SHUTDOWN_NOW        "立即关机"
+    IDS_BTN_EXIT                "退出程序"
+    IDS_FMT_STATUS_LINES        "%ls\r\n%ls\r\n%ls"
+    IDS_LABEL_COLON             ":"
+END
+
+// --- 版本信息 ---
 VS_VERSION_INFO VERSIONINFO
 FILEVERSION     1,0,0,0
 PRODUCTVERSION  1,0,0,0
@@ -37,4 +104,3 @@ BEGIN
         VALUE "Translation", 0x804, 1200
     END
 END
-*/

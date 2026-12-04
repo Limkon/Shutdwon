@@ -1,0 +1,56 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build, smoke test, package and release
+    runs-on: windows-latest
+
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Configure CMake
+      run: cmake -B build -S . -DCMAKE_BUILD_TYPE=Release
+
+    - name: Build Project
+      run: cmake --build build --config Release
+
+    - name: Smoke test
+      shell: pwsh
+      run: |
+        python tests/smoke_test.py build/Release/ShutdownTray.exe
+        if ($LASTEXITCODE -ne 0) { throw "smoke test failed" }
+
+    - name: Sign (optional)
+      if: ${{ secrets.WINDOWS_CERT_PFX_BASE64 != '' }}
+      shell: pwsh
+      env:
+        PFX_B64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
+        PFX_PASSWORD: ${{ secrets.WINDOWS_CERT_PFX_PASSWORD }}
+      run: |
+        $pfx = Join-Path $env:RUNNER_TEMP 'codesign.pfx'
+        [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:PFX_B64))
+        ./scripts/sign.ps1 -FilePath build/Release/ShutdownTray.exe -PfxPath $pfx -PfxPassword $env:PFX_PASSWORD
+
+    - name: Package ZIP
+      shell: pwsh
+      run: |
+        New-Item -ItemType Directory -Force dist | Out-Null
+        Copy-Item build/Release/ShutdownTray.exe dist/
+        Copy-Item README.md, LICENSE dist/
+        Compress-Archive -Path dist/* -DestinationPath "ShutdownTray-${{ github.ref_name }}.zip" -Force
+
+    - name: Publish release
+      if: startsWith(github.ref, 'refs/tags/')
+      uses: softprops/action-gh-release@v2
+      with:
+        files: ShutdownTray-*.zip
+        generate_release_notes: true

@@ -1,10 +1,7 @@
 #include "../include/system_ops.h"
 #include <stdio.h>
 
-// GetLastInputInfo Function Pointer and Module Handle (Internal to this file)
-typedef BOOL (WINAPI *PFN_GetLastInputInfo)(LPLASTINPUTINFO);
-static PFN_GetLastInputInfo pfnGetLastInputInfo = NULL;
-static HMODULE hUser32 = NULL;
+// GetLastInputInfo 状态已收敛到 g_app（见 common.h AppContext）
 
 // --- 权限提升与原生关机 API ---
 // 尝试启用 SE_SHUTDOWN_NAME 特权
@@ -41,7 +38,9 @@ static BOOL TryShutdownAPI(UINT countdown) {
     }
 
     // 参数: 机器名(NULL为本机), 提示消息, 倒计时秒数, 强制关闭应用, 关机后重启(FALSE), 原因代码
-    if (InitiateSystemShutdownExW(NULL, L"系统将在倒计时结束后关机，请保存工作。", countdown, TRUE, FALSE,
+    WCHAR reason[256];
+    LoadAppString(IDS_MSG_SHUTDOWN_REASON, reason, ARRAYSIZE(reason));
+    if (InitiateSystemShutdownExW(NULL, reason, countdown, TRUE, FALSE,
                                   SHTDN_REASON_MAJOR_APPLICATION | SHTDN_REASON_MINOR_OTHER | SHTDN_REASON_FLAG_PLANNED)) {
         return TRUE;
     }
@@ -59,19 +58,38 @@ static BOOL TryAbortShutdownAPI() {
 
 // --- 备用方案：依赖 shutdown.exe 命令行 ---
 static BOOL RunShutdownCommand(const WCHAR* args, BOOL showError) {
-    WCHAR cmdLine[128];
+    WCHAR cmdLine[MAX_PATH + 64];
+    WCHAR sysDir[MAX_PATH];
+    UINT sysDirLen;
+    STARTUPINFOW si;
+    PROCESS_INFORMATION pi = {0};
+    DWORD waitRes;
+    DWORD exitCode = 0;
 
     // 使用完整路径，避免当前目录同名 shutdown.exe 劫持
-    WCHAR sysDir[MAX_PATH];
-    UINT sysDirLen = GetSystemDirectoryW(sysDir, MAX_PATH);
-    if (sysDirLen > 0 && sysDirLen < MAX_PATH) {
-        swprintf_s(cmdLine, ARRAYSIZE(cmdLine), L"%ls\\shutdown.exe %ls", sysDir, args);
-    } else {
-        swprintf_s(cmdLine, ARRAYSIZE(cmdLine), L"shutdown.exe %ls", args);
+    sysDirLen = GetSystemDirectoryW(sysDir, MAX_PATH);
+    if (sysDirLen == 0 || sysDirLen >= MAX_PATH) {
+        // 找不到系统目录时直接失败，不回退到裸命令（防劫持）
+        if (showError) {
+            WCHAR msg[256], title[128];
+            LoadAppString(IDS_MSG_NO_SYSDIR, msg, ARRAYSIZE(msg));
+            LoadAppString(IDS_TITLE_SHUTDOWN_FAIL, title, ARRAYSIZE(title));
+            MessageBoxW(g_app.hMainWindow, msg, title, MB_OK | MB_ICONERROR | MB_TOPMOST);
+        }
+        return FALSE;
+    }
+    if (swprintf_s(cmdLine, ARRAYSIZE(cmdLine), L"%ls\\shutdown.exe %ls", sysDir, args) < 0) {
+        if (showError) {
+            WCHAR msg[256], title[128];
+            LoadAppString(IDS_MSG_CMD_TOO_LONG, msg, ARRAYSIZE(msg));
+            LoadAppString(IDS_TITLE_SHUTDOWN_FAIL, title, ARRAYSIZE(title));
+            MessageBoxW(g_app.hMainWindow, msg, title, MB_OK | MB_ICONERROR | MB_TOPMOST);
+        }
+        return FALSE;
     }
 
-    STARTUPINFOW si = { sizeof(si) };
-    PROCESS_INFORMATION pi = {0};
+    ZeroMemory(&si, sizeof(si));
+    si.cb = sizeof(si);
     si.dwFlags = STARTF_USESHOWWINDOW;
     si.wShowWindow = SW_HIDE;
 
@@ -79,24 +97,40 @@ static BOOL RunShutdownCommand(const WCHAR* args, BOOL showError) {
                         CREATE_NO_WINDOW, NULL, NULL, &si, &pi)) {
         if (showError) {
             DWORD err = GetLastError();
-            WCHAR msg[256];
-            swprintf_s(msg, ARRAYSIZE(msg), L"CreateProcess 失败，错误码：%lu\n命令：%ls", err, cmdLine);
-            MessageBoxW(g_hMainWindow, msg, L"关机命令失败", MB_OK | MB_ICONERROR | MB_TOPMOST);
+            WCHAR fmt[256], msg[512], title[128];
+            LoadAppString(IDS_FMT_CREATEPROC_FAIL, fmt, ARRAYSIZE(fmt));
+            LoadAppString(IDS_TITLE_SHUTDOWN_FAIL, title, ARRAYSIZE(title));
+            swprintf_s(msg, ARRAYSIZE(msg), fmt, err, cmdLine);
+            MessageBoxW(g_app.hMainWindow, msg, title, MB_OK | MB_ICONERROR | MB_TOPMOST);
         }
         return FALSE;
     }
 
-    WaitForSingleObject(pi.hProcess, 5000);
-    DWORD exitCode = 0;
+    waitRes = WaitForSingleObject(pi.hProcess, 5000);
+    if (waitRes == WAIT_TIMEOUT) {
+        TerminateProcess(pi.hProcess, 1);
+        WaitForSingleObject(pi.hProcess, 1000);
+    }
     GetExitCodeProcess(pi.hProcess, &exitCode);
     CloseHandle(pi.hProcess);
     CloseHandle(pi.hThread);
 
+    if (waitRes == WAIT_TIMEOUT) {
+        if (showError) {
+            WCHAR msg[256], title[128];
+            LoadAppString(IDS_MSG_SHUTDOWN_TIMEOUT, msg, ARRAYSIZE(msg));
+            LoadAppString(IDS_TITLE_SHUTDOWN_FAIL, title, ARRAYSIZE(title));
+            MessageBoxW(g_app.hMainWindow, msg, title, MB_OK | MB_ICONERROR | MB_TOPMOST);
+        }
+        return FALSE;
+    }
     if (exitCode != 0) {
         if (showError) {
-            WCHAR msg[256];
-            swprintf_s(msg, ARRAYSIZE(msg), L"shutdown.exe 返回错误码：%lu\n命令：%ls", exitCode, cmdLine);
-            MessageBoxW(g_hMainWindow, msg, L"关机命令失败", MB_OK | MB_ICONERROR | MB_TOPMOST);
+            WCHAR fmt[256], msg[512], title[128];
+            LoadAppString(IDS_FMT_SHUTDOWN_EXIT, fmt, ARRAYSIZE(fmt));
+            LoadAppString(IDS_TITLE_SHUTDOWN_FAIL, title, ARRAYSIZE(title));
+            swprintf_s(msg, ARRAYSIZE(msg), fmt, exitCode, cmdLine);
+            MessageBoxW(g_app.hMainWindow, msg, title, MB_OK | MB_ICONERROR | MB_TOPMOST);
         }
         return FALSE;
     }
@@ -107,46 +141,74 @@ static BOOL RunShutdownCommand(const WCHAR* args, BOOL showError) {
 BOOL IsAutorunEnabled() {
     HKEY hKey;
     WCHAR path[MAX_PATH];
-    GetModuleFileNameW(NULL, path, MAX_PATH);
+    DWORD pathLen = GetModuleFileNameW(NULL, path, MAX_PATH);
+    if (pathLen == 0 || pathLen >= MAX_PATH) {
+        return FALSE;
+    }
 
     if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Run",
                      0, KEY_READ, &hKey) == ERROR_SUCCESS) {
-        WCHAR value[MAX_PATH];
+        WCHAR value[MAX_PATH * 2];
         DWORD size = sizeof(value);
         LONG res = RegQueryValueExW(hKey, L"ShutdownTray", NULL, NULL, (LPBYTE)value, &size);
         RegCloseKey(hKey);
-        return (res == ERROR_SUCCESS && wcscmp(value, path) == 0);
+        if (res != ERROR_SUCCESS) {
+            return FALSE;
+        }
+        // 兼容带引号与不带引号的旧值
+        if (wcscmp(value, path) == 0) {
+            return TRUE;
+        }
+        WCHAR quoted[MAX_PATH + 2];
+        swprintf_s(quoted, ARRAYSIZE(quoted), L"\"%ls\"", path);
+        return (wcscmp(value, quoted) == 0);
     }
     return FALSE;
 }
 
-void SetAutorun(BOOL enable) {
+BOOL SetAutorun(BOOL enable) {
     HKEY hKey;
     WCHAR path[MAX_PATH];
-    GetModuleFileNameW(NULL, path, MAX_PATH);
+    DWORD pathLen = GetModuleFileNameW(NULL, path, MAX_PATH);
+    if (pathLen == 0 || pathLen >= MAX_PATH) {
+        return FALSE;
+    }
 
     LONG createRes = RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Run",
                                      0, NULL, 0, KEY_WRITE, NULL, &hKey, NULL);
-    if (createRes == ERROR_SUCCESS) {
-        if (enable) {
-            RegSetValueExW(hKey, L"ShutdownTray", 0, REG_SZ, (BYTE*)path,
-                           (lstrlenW(path) + 1) * sizeof(WCHAR));
-        } else {
-            RegDeleteValueW(hKey, L"ShutdownTray");
-        }
-        RegCloseKey(hKey);
+    if (createRes != ERROR_SUCCESS) {
+        return FALSE;
     }
+    LONG res;
+    if (enable) {
+        // 路径含空格时必须加引号，否则 Run 键解析截断
+        WCHAR quoted[MAX_PATH + 2];
+        swprintf_s(quoted, ARRAYSIZE(quoted), L"\"%ls\"", path);
+        res = RegSetValueExW(hKey, L"ShutdownTray", 0, REG_SZ, (BYTE*)quoted,
+                             (lstrlenW(quoted) + 1) * sizeof(WCHAR));
+    } else {
+        res = RegDeleteValueW(hKey, L"ShutdownTray");
+        if (res == ERROR_FILE_NOT_FOUND) {
+            res = ERROR_SUCCESS; // 已不存在视为成功
+        }
+    }
+    RegCloseKey(hKey);
+    return (res == ERROR_SUCCESS);
 }
 
 // --- Shutdown Functions ---
 void StartShutdownProcess(UINT countdown) {
-    if (g_is_shutdown_pending) {
+    if (g_app.is_shutdown_pending) {
         return;
+    }
+    // 钳制倒计时，避免溢出与异常值
+    if (countdown > (UINT)COUNTDOWN_MAX_SECONDS) {
+        countdown = (UINT)COUNTDOWN_MAX_SECONDS;
     }
     if (countdown == 0) {
         countdown = 1;   // SetTimer 间隔不能为 0；系统侧 -t 0 仍立即关机
     }
-    g_is_shutdown_pending = TRUE;
+    g_app.is_shutdown_pending = TRUE;
 
     BOOL success = FALSE;
 
@@ -161,59 +223,53 @@ void StartShutdownProcess(UINT countdown) {
     }
 
     if (!success) {
-        g_is_shutdown_pending = FALSE;
+        g_app.is_shutdown_pending = FALSE;
         return;
     }
 
-    // 设置本地倒计时定时器，到点后清理状态
-    SetTimer(g_hHiddenWindow, IDT_TIMER_SHUTDOWN_COUNTDOWN, countdown * 1000, NULL);
+    // 设置本地倒计时定时器，到点后清理状态（countdown 已钳制，乘 1000 不会溢出）
+    SetTimer(g_app.hHiddenWindow, IDT_TIMER_SHUTDOWN_COUNTDOWN, countdown * 1000, NULL);
 }
 
 void CancelShutdownProcess() {
     // 无论当前走的是哪个方案，都尝试取消（幂等，失败静默忽略）
-    
     // 尝试原生取消
     if (!TryAbortShutdownAPI()) {
         // 如果原生取消失败，尝试命令行取消
         RunShutdownCommand(L"-a", FALSE);
     }
 
-    KillTimer(g_hHiddenWindow, IDT_TIMER_SHUTDOWN_COUNTDOWN);
-    g_is_shutdown_pending = FALSE;
-}
-
-void StopShutdownCountdown() {
-    // 保留原函数名，语义等同于 CancelShutdownProcess
-    CancelShutdownProcess();
+    KillTimer(g_app.hHiddenWindow, IDT_TIMER_SHUTDOWN_COUNTDOWN);
+    g_app.is_shutdown_pending = FALSE;
 }
 
 void InitializeGetLastInputInfo() {
-    if (hUser32 != NULL) {
+    if (g_app.hUser32Module != NULL) {
         return; // 幂等保护：防止重复 LoadLibrary 造成句柄泄漏
     }
-    hUser32 = LoadLibraryW(L"User32.dll");
-    if (hUser32) {
-        pfnGetLastInputInfo = (PFN_GetLastInputInfo)GetProcAddress(hUser32, "GetLastInputInfo");
-        if (!pfnGetLastInputInfo) {
-            FreeLibrary(hUser32);
-            hUser32 = NULL;
+    g_app.hUser32Module = LoadLibraryW(L"User32.dll");
+    if (g_app.hUser32Module) {
+        g_app.pfnGetLastInputInfo = (PFN_GetLastInputInfo)GetProcAddress(g_app.hUser32Module, "GetLastInputInfo");
+        if (!g_app.pfnGetLastInputInfo) {
+            FreeLibrary(g_app.hUser32Module);
+            g_app.hUser32Module = NULL;
         }
     }
 }
 
 void CleanupGetLastInputInfo() {
-    if (hUser32) {
-        FreeLibrary(hUser32);
-        hUser32 = NULL;
-        pfnGetLastInputInfo = NULL;
+    if (g_app.hUser32Module) {
+        FreeLibrary(g_app.hUser32Module);
+        g_app.hUser32Module = NULL;
+        g_app.pfnGetLastInputInfo = NULL;
     }
 }
 
-DWORD GetIdleTime() {
-    if (pfnGetLastInputInfo) {
+ULONGLONG GetIdleTime() {
+    if (g_app.pfnGetLastInputInfo) {
         LASTINPUTINFO lii = { sizeof(LASTINPUTINFO) };
-        if (pfnGetLastInputInfo(&lii)) {
-            return (GetTickCount() - lii.dwTime);
+        if (g_app.pfnGetLastInputInfo(&lii)) {
+            return (GetTickCount64() - (ULONGLONG)lii.dwTime);
         }
     }
     return 0;
@@ -222,38 +278,47 @@ DWORD GetIdleTime() {
 // --- Timer Management ---
 void SetShutdownTimers() {
     // 停止所有现有的定时器
-    KillTimer(g_hHiddenWindow, IDT_TIMER_CHECK_IDLE);
-    KillTimer(g_hHiddenWindow, IDT_TIMER_CHECK_TIMED_SHUTDOWN);
-    CancelShutdownProcess(); // 这将 g_is_shutdown_pending 设置为 FALSE 并中止系统侧倒计时
+    KillTimer(g_app.hHiddenWindow, IDT_TIMER_CHECK_IDLE);
+    KillTimer(g_app.hHiddenWindow, IDT_TIMER_CHECK_TIMED_SHUTDOWN);
+    // 仅在有倒计时进行时才取消，避免每次保存都多 spawn 一个 shutdown.exe 进程
+    if (g_app.is_shutdown_pending) {
+        CancelShutdownProcess();
+    }
 
-    if (g_config.enable_idle_shutdown) {
-        if (g_config.idle_minutes <= 0) {
-            g_config.enable_idle_shutdown = FALSE;
-            MessageBoxW(NULL, L"闲置时间无效，已禁用闲置关机！", L"错误", MB_OK | MB_ICONERROR | MB_TOPMOST);
+    if (g_app.config.enable_idle_shutdown) {
+        if (g_app.config.idle_minutes < IDLE_MINUTES_MIN || g_app.config.idle_minutes > IDLE_MINUTES_MAX) {
+            g_app.config.enable_idle_shutdown = FALSE;
+            WCHAR msg[256], title[128];
+            LoadAppString(IDS_MSG_IDLE_INVALID, msg, ARRAYSIZE(msg));
+            LoadAppString(IDS_TITLE_ERROR_SHORT, title, ARRAYSIZE(title));
+            MessageBoxW(NULL, msg, title, MB_OK | MB_ICONERROR | MB_TOPMOST);
         } else {
-            SetTimer(g_hHiddenWindow, IDT_TIMER_CHECK_IDLE, 30 * 1000, NULL);
+            SetTimer(g_app.hHiddenWindow, IDT_TIMER_CHECK_IDLE, TIMER_CHECK_IDLE_MS, NULL);
         }
     }
 
-    if (g_config.enable_timed_shutdown) {
-        if (g_config.shutdown_hour < 0 || g_config.shutdown_hour > 23 ||
-            g_config.shutdown_minute < 0 || g_config.shutdown_minute > 59) {
-            g_config.enable_timed_shutdown = FALSE;
-            MessageBoxW(NULL, L"定时关机时间无效，已禁用定时关机！", L"错误", MB_OK | MB_ICONERROR | MB_TOPMOST);
+    if (g_app.config.enable_timed_shutdown) {
+        if (g_app.config.shutdown_hour < SHUTDOWN_HOUR_MIN || g_app.config.shutdown_hour > SHUTDOWN_HOUR_MAX ||
+            g_app.config.shutdown_minute < SHUTDOWN_MINUTE_MIN || g_app.config.shutdown_minute > SHUTDOWN_MINUTE_MAX) {
+            g_app.config.enable_timed_shutdown = FALSE;
+            WCHAR msg[256], title[128];
+            LoadAppString(IDS_MSG_TIMED_INVALID, msg, ARRAYSIZE(msg));
+            LoadAppString(IDS_TITLE_ERROR_SHORT, title, ARRAYSIZE(title));
+            MessageBoxW(NULL, msg, title, MB_OK | MB_ICONERROR | MB_TOPMOST);
         } else {
             SYSTEMTIME st_current_for_eval;
             GetLocalTime(&st_current_for_eval);
             long current_total_seconds_eval = st_current_for_eval.wHour * 3600 + st_current_for_eval.wMinute * 60 + st_current_for_eval.wSecond;
-            long new_scheduled_total_seconds_eval = g_config.shutdown_hour * 3600 + g_config.shutdown_minute * 60;
+            long new_scheduled_total_seconds_eval = g_app.config.shutdown_hour * 3600 + g_app.config.shutdown_minute * 60;
 
             if (new_scheduled_total_seconds_eval > current_total_seconds_eval) {
-                g_shutdown_executed_today = FALSE;
+                g_app.shutdown_executed_today = FALSE;
             } else {
-                g_shutdown_executed_today = TRUE;
+                g_app.shutdown_executed_today = TRUE;
             }
-            g_last_handled_day_for_timed_shutdown = st_current_for_eval.wDay;
+            g_app.last_handled_date_stamp = (DWORD)st_current_for_eval.wYear * 10000 + (DWORD)st_current_for_eval.wMonth * 100 + (DWORD)st_current_for_eval.wDay;
 
-            SetTimer(g_hHiddenWindow, IDT_TIMER_CHECK_TIMED_SHUTDOWN, 60 * 1000, NULL);
+            SetTimer(g_app.hHiddenWindow, IDT_TIMER_CHECK_TIMED_SHUTDOWN, TIMER_CHECK_TIMED_SHUTDOWN_MS, NULL);
         }
     }
 }

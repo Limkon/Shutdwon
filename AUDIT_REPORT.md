@@ -1,0 +1,270 @@
+# Shutdwon 代码全面审计报告
+
+> 审计对象：`Limkon/Shutdwon`（分支 `arena/0a4dd2e4-shutdwon`，基线 `b35bbe2`）
+> 审计日期：2026-12-04
+> 审计范围：全部源码（`src/*.c`、`include/*.h`、`CMakeLists.txt`、`resources/resource.rc`、`.github/workflows/build.yml`）
+> 审计方式：逐文件人工代码审查 + 静态 grep 交叉验证（未在 Windows 上实际编译运行，结论基于代码逻辑与 Win32 API 语义）
+
+---
+
+## 1. 项目快照
+
+| 项 | 内容 |
+|---|---|
+| 类型 | Windows 托盘应用（Win32 API，C 语言） |
+| 功能 | 定时关机、闲置关机、开机自启、托盘常驻、关机倒计时 |
+| 代码规模 | 1179 行（`src` 1041 行 + `include` 138 行） |
+| 构建 | CMake 3.10+，MSVC，`WIN32` 子系统，C99 |
+| 目标系统 | `_WIN32_WINNT 0x0501`（Windows XP） |
+| 依赖库 | User32 / Kernel32 / Advapi32 / Shell32 / Gdi32 |
+| CI | 仅 `workflow_dispatch` 手动触发的 MSVC 构建，无测试 |
+| 仓库状态 | `Shutdown.exe`（45 KB）已提交进 Git；无 `.gitignore`、无 `LICENSE`、README 仅 1 行 |
+
+**文件清单**
+
+```
+CMakeLists.txt
+README.md
+Shutdown.exe          ← 二进制不应入库
+include/common.h      59 行  全局类型/变量/常量
+include/config.h      15 行  配置 API
+include/gui.h         15 行  GUI API
+include/resource.h    36 行  控件/定时器 ID
+include/system_ops.h  18 行  系统操作 API
+src/main.c           195 行  入口、DPI、单实例、消息循环
+src/globals.c         27 行  全局变量定义
+src/config.c          83 行  INI 配置读写
+src/gui.c            481 行  主窗口/隐藏窗口/托盘/状态栏
+src/system_ops.c     260 行  关机 API/自启/闲置检测/定时器
+resources/resource.rc 41 行  图标 +（注释掉的）版本信息
+resources/app.ico
+.github/workflows/build.yml
+```
+
+**总体评价**：功能闭环完整，关机双方案（原生 API + `shutdown.exe` 回退）、托盘 v4、DPI 感知、单实例等关键点都有考虑，中文注释较详细。但存在 **2 个严重 Bug、若干高危逻辑缺陷**，且工程化（警告、测试、文档、签名）几乎空白。当前状态适合个人工具，不适合分发给他人。
+
+---
+
+## 2. 严重问题（必须修）
+
+### S1. `MessageBoxW` 误用 `%lu` 格式化 — 错误提示显示字面量 `%lu`
+
+- **位置**：`src/main.c:66-70`、`src/config.c:37`
+- **现象**：`MessageBoxW` 不做 `printf` 格式化，文本中的 `%lu` 会原样显示，用户看不到错误码，排障信息丢失。
+- **修复**：先用 `swprintf_s` / `FormatMessageW` 拼好字符串再传给 `MessageBoxW`，或直接去掉错误码占位。
+
+```c
+// 错误示范
+MessageBoxW(NULL, L"...错误码: %lu", L"权限不足", ...);
+// 正确做法
+WCHAR msg[512];
+swprintf_s(msg, ARRAYSIZE(msg), L"...错误码: %lu", GetLastError());
+MessageBoxW(NULL, msg, L"权限不足", ...);
+```
+
+### S2. `RunShutdownCommand` 命令行缓冲区过小（128 字符）
+
+- **位置**：`src/system_ops.c:62-70`
+- **问题**：`cmdLine[128]` 需容纳 `GetSystemDirectoryW`（最长 260）+ `\shutdown.exe ` + 参数，实际需要 ~306 字符。`swprintf_s` 会截断/报错，关机命令可能被截断导致执行失败，且返回值未检查。
+- **修复**：改为 `WCHAR cmdLine[MAX_PATH + 64];` 并检查 `swprintf_s` 返回值；失败时直接返回 `FALSE`，不要回退到无路径的 `shutdown.exe`（有劫持风险，见 M1）。
+
+### S3. 保存设置时的“立即关机”逻辑是死代码
+
+- **位置**：`src/gui.c:304-332` 与 `src/system_ops.c:223-258`（`SetShutdownTimers`）
+- **问题**：保存流程先调 `SetShutdownTimers()`，该函数已按“计划时间 ≤ 当前时间”把 `g_shutdown_executed_today` 置为 `TRUE`；随后保存处理又要求 `!g_shutdown_executed_today` 才触发立即关机——条件永远不满足，保存时落在计划时间窗口内也不会关机。
+- **修复**：二选一：(a) 在 `SetShutdownTimers` 之前先做窗口判断；(b) 删除这段重复逻辑，统一由隐藏窗口的 60 秒定时器负责。
+
+### S4. `hide_main_window=TRUE` + `show_tray_icon=FALSE` 时无任何退出/取消入口
+
+- **位置**：`src/gui.c` 托盘与主窗口逻辑、`src/main.c:155-176`
+- **问题**：主窗口隐藏、托盘又关闭时，程序完全不可见；关机倒计时一旦启动，用户只能去任务管理器杀进程。更糟的是 `CancelShutdownProcess` 只能从托盘菜单触发。
+- **修复**：保存时校验该组合并警告/拒绝；或提供快捷键（如 `Ctrl+Alt+Q`）唤出主窗口；倒计时期间强制显示托盘图标。
+
+---
+
+## 3. 高危问题（建议尽快修）
+
+### H1. `countdown_seconds` 全程无校验，存在整数溢出
+
+- **位置**：`src/config.c:60`（从 INI 直接读入）、`src/gui.c:217`（`_wtoi`）、`src/system_ops.c:169`（`countdown * 1000`）
+- **问题**：用户手改 `config.ini` 或在编辑框输入超大值（如 `999999999`）时，`countdown * 1000` 会溢出 `DWORD`，`SetTimer` 间隔变成小值，本地“已关机”状态被过早清除，允许重复触发关机；负数转 `UINT` 后变成极大值，`shutdown -t` 行为异常。
+- **修复**：在 `LoadConfig`、`GetConfigFromGUI`、`StartShutdownProcess` 三处统一钳制，例如 `0 ≤ countdown ≤ 86400`（或更严的 `≤ 3600`），超范围时钳制并提示。
+
+### H2. 定时关机用“0–60 秒窗口”判断，休眠/关机盖合盖后会漏触发
+
+- **位置**：`src/gui.c:440-452`（隐藏窗口定时器）、`src/gui.c:318-329`（保存时）
+- **问题**：定时器每 60 秒检查一次，仅当 `当前 - 计划 ∈ [0,60]` 才触发。若机器在计划时刻处于睡眠/休眠，唤醒后差值已 >60 秒，当天永远不再触发，只能等到明天。
+- **修复**：改为“今天已过计划时刻且今天未执行过”即触发（`diff >= 0 && !executed_today`），并在触发后置位；同时处理跨天重置（见 M4）。
+
+### H3. 开机自启路径未加引号，路径含空格时自启失效
+
+- **位置**：`src/system_ops.c:126-138`（`SetAutorun`）
+- **问题**：`RegSetValueExW(REG_SZ, path)` 写入裸路径，如 `C:\My Apps\ShutdownTray.exe`，`Run` 键解析时会在空格处截断。
+- **修复**：写入时加引号：`L"\"%s\""`。`IsAutorunEnabled` 的比对也要兼容带引号的旧值。
+
+### H4. `Global\` 互斥量在普通用户下可能创建失败，单实例静默失效
+
+- **位置**：`src/globals.c:5`（`MUTEX_NAME = L"Global\\ShutdownAssistantMutex"`）、`src/main.c:76-89`
+- **问题**：`Global\` 命名空间需要 `SeCreateGlobalPrivilege`，普通用户常无此权限，`CreateMutexW` 返回 `NULL` + `ERROR_ACCESS_DENIED`。代码只判断 `ERROR_ALREADY_EXISTS`，失败时继续运行，单实例保护无声失效。
+- **修复**：改用 `Local\`（或无前缀）命名空间；并在 `CreateMutexW` 返回 `NULL` 时报错退出。
+
+### H5. 保存配置的返回值被忽略，失败也提示“已保存”
+
+- **位置**：`src/gui.c:304`（`SaveConfig(...)` 返回值未检查）
+- **问题**：磁盘满、权限变化、INI 损坏等情况下保存失败，用户仍看到成功提示，设置实际未落盘。
+- **修复**：检查返回值，失败时弹错误框并给出 `GetLastError`；成功才提示已保存。
+
+### H6. `SetShutdownTimers` 每次保存都会取消正在进行的倒计时
+
+- **位置**：`src/system_ops.c:223-227`
+- **问题**：函数无条件调用 `CancelShutdownProcess()`（内部还会拉起 `shutdown.exe -a` 进程）。用户在倒计时中点“保存设置”，倒计时被静默取消，且每次保存都多 spawn 一个进程。
+- **修复**：仅在 `g_is_shutdown_pending` 时才取消，或拆分“重设检查定时器”与“取消倒计时”两个职责。
+
+---
+
+## 4. 中危问题
+
+### M1. 找不到系统目录时回退到裸 `shutdown.exe`（劫持风险）
+
+`src/system_ops.c:69-70`。`GetSystemDirectoryW` 失败概率极低，回退到当前目录搜索会引入 DLL/EXE 劫持面。应直接失败返回。
+
+### M2. 启动时 `SetCurrentDirectoryW(exeDir)` 改变进程工作目录
+
+`src/main.c:47-59`。改变 CWD 会影响相对路径解析并扩大 DLL 劫持面（应用目录本就在搜索顺序中，CWD 更是如此）。建议删除该调用，全部使用绝对路径（配置路径已是绝对路径）。
+
+### M3. `GetModuleFileNameW` 返回值未检查，超长路径被静默截断
+
+`src/main.c:47`、`src/system_ops.c:110,126`。若路径 ≥ `MAX_PATH`，返回值等于 `MAX_PATH` 表示被截断，后续目录切割、配置路径拼接、注册表写入都会错。应检查返回值并在截断时报错；长期可迁移到动态分配（`GetModuleFileNameW(NULL, NULL, 0)` 两段式）。
+
+### M4. 跨天判断只用“月内日” `wDay`
+
+`src/gui.c:433-438`、`src/system_ops.c:252`。仅比较 `wDay`（1–31）在定时器正常运行时能工作，但若进程长时间挂起/休眠，可能错过跨月判断。建议保存完整的 `SYSTEMTIME` 日期或用 `GetLocalTime` 的年月日三元组比较。
+
+### M5. 主窗口可调整大小，但布局是固定坐标
+
+`src/main.c:157` 使用 `WS_OVERLAPPEDWINDOW`（含 `WS_MAXIMIZEBOX`/`WS_THICKFRAME`），而 `src/gui.c:230-291` 的控件是硬编码像素坐标、无 `WM_SIZE` 处理。用户拉大窗口后控件挤在左上角，状态栏宽度也不会跟随。建议改为固定尺寸（`WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX`）或实现 `WM_SIZE` 重排。
+
+### M6. 启用了 Per-Monitor DPI 感知，但布局未做 DPI 缩放
+
+`src/main.c:15-38` 启用了 `PER_MONITOR_AWARE_V2`，但 `430×430` 窗口与控件坐标都是物理像素，在 150%/200% 缩放下界面会显得很小。建议用 `GetDpiForWindow` 按比例缩放尺寸/字体，或改用对话框模板（自动处理 DPI）。
+
+### M7. 控件缺少 `WS_TABSTOP`，键盘导航不可用
+
+`src/gui.c:236-290` 所有按钮/编辑框均未加 `WS_TABSTOP`，Tab 键无法在控件间移动；也无助记符（`&`）、无访问键。建议补齐。
+
+### M8. `FindClose(INVALID_HANDLE_VALUE)` 与空文件问题
+
+`src/config.c:33-52`。`hFind == INVALID_HANDLE_VALUE` 时仍调用 `FindClose`（无害但不规范）；另外 `main.c` 的写权限测试（`_wfopen(..., L"a")`）会先创建一个空 `config.ini`，导致 `LoadConfig` 的“文件不存在则写默认文件”分支永远走不到，空文件与默认配置不一致。建议去掉写权限测试中的建文件副作用，或在 `LoadConfig` 中处理空文件。
+
+### M9. `GetPrivateProfileBoolW` 大小写敏感且缓冲区过小
+
+`src/config.c:4-8`。仅识别小写 `true`，`True`/`TRUE`/`1` 均判为假；`szRet[8]` 对超长值会截断。建议用 `_wcsicmp` 并兼容 `1/yes/on`，或直接用 `GetPrivateProfileIntW` 读 0/1。
+
+### M10. `GetIdleTime` 用 32 位 `GetTickCount`，49.7 天回绕
+
+`src/system_ops.c:209-216`。`GetTickCount` 每 49.7 天回绕一次，差值计算虽能抵消一次回绕，但闲置超过 49 天的场景仍不准确。建议改用 `GetTickCount64`（需 `_WIN32_WINNT ≥ 0x0600`，见 L1）。
+
+### M11. 闲置毫秒数可能溢出
+
+`src/gui.c:422`：`(DWORD)idle_minutes * 60 * 1000`，`idle_minutes` 来自 `_wtoi` 无上限，超大值会溢出成小值导致立即触发。建议钳制 `idle_minutes`（如 1–10080）。
+
+### M12. 字体句柄可能是 Stock Object，`DeleteObject` 误用
+
+`src/gui.c:36-40` 回退到 `GetStockObject(DEFAULT_GUI_FONT)` 时，该句柄不应删除；但 `WM_DESTROY`（`src/gui.c:404`）无条件 `DeleteObject`。实际 `DeleteObject` 对 Stock Object 会失败返回 0，无崩溃，但语义错误。建议用标志位区分。
+
+### M13. “立即关机”使用的是上次保存的配置，而非当前编辑框内容
+
+`src/gui.c:338,354`。用户改了倒计时秒数但没点保存就点“立即关机”，实际用的是旧值，容易误解。建议点击时先 `GetConfigFromGUI()`，或在按钮旁注明“需先保存”。
+
+### M14. 配置文件放在 exe 目录，装到 `Program Files` 必失败
+
+`src/main.c:61-72` + `src/config.c`。标准 Windows 应用应把配置放在 `%LOCALAPPDATA%`。当前设计强制要求 exe 目录可写，装到受保护目录直接拒绝启动。建议迁移到 `%LOCALAPPDATA%\ShutdownTray\config.ini`，并保留对旧路径的兼容读取。
+
+### M15. 退出路径不完整：主窗口从不销毁
+
+`src/gui.c:344-347,365-368` 退出时只销毁隐藏窗口、发 `PostQuitMessage`，主窗口的 `WM_DESTROY`（含字体释放、定时器清理）不会执行，靠进程退出由 OS 回收。建议退出时同时 `DestroyWindow(g_hMainWindow)`，并在 `wWinMain` 清理阶段显式销毁窗口。
+
+---
+
+## 5. 低危 / 代码质量问题
+
+| # | 位置 | 问题 | 建议 |
+|---|---|---|---|
+| L1 | `include/common.h:3` | `_WIN32_WINNT 0x0501` 锁定 XP（2014 年已停止支持），无法使用 `GetTickCount64`、现代 DPI/任务栏 API | 提升到 `0x0601`（Win7）或 `0x0A00`（Win10），与 CI 的 `windows-latest` 对齐 |
+| L2 | `CMakeLists.txt` | 无警告等级（`/W4`）、无 `/WX`、无加固选项（`/GS`、`/DYNAMICBASE`、`/NXCOMPAT`、CFG），C99 与 `swprintf_s`/`_wfopen` 等 MSVC 扩展不匹配 | 设 `C_STANDARD 11`，加 `/W4 /permissive-`，显式开启 ASLR/DEP/CFG |
+| L3 | `src/gui.c:18` | `SetSystemFont` 非 `static` 却未在 `gui.h` 声明，符号可见性不一致 | 改为 `static` 或补声明 |
+| L4 | `include/config.h` | 内部辅助函数（`GetPrivateProfileBoolW` 等）暴露在头文件，破坏封装 | 改为 `config.c` 内 `static` |
+| L5 | `src/system_ops.c` + `include/system_ops.h` | `StopShutdownCountdown` 只是 `CancelShutdownProcess` 的别名，冗余 API | 删除其一，保留一个 |
+| L6 | `src/globals.c` + `src/gui.c` | `g_show_tray_icon_active` 只写不读（死变量） | 删除或实际使用 |
+| L7 | `include/resource.h` | 图标 ID `101` 与控件 ID `101` 同值（不同命名空间但易混淆）；控件 ID 有空洞（107、111） | 分段编号，图标用 1xx、控件用 1000+ |
+| L8 | `src/gui.c` | 魔法数字遍布（`430`、`35`、`30*1000`、`60*1000`、`128` 等） | 抽为命名常量 |
+| L9 | `src/main.c:15-38` | DPI 回退分支 `LoadLibraryW(L"user32.dll")` + `FreeLibrary` 冗余（user32 本就已加载） | 用 `GetModuleHandleW` 即可 |
+| L10 | `src/system_ops.c:75-77` | `STARTUPINFOW si = { sizeof(si) }` 依赖首成员初始化，虽正确但不直观 | 显式 `si.cb = sizeof(si);` |
+| L11 | `src/system_ops.c:88` | `WaitForSingleObject(..., 5000)` 超时后未处理（`STILL_ACTIVE` 被当失败，进程句柄直接关闭） | 检查等待结果，超时则 `TerminateProcess` 或至少注释说明 |
+| L12 | `src/gui.c:49-72` | 每次 `CreateTrayIcon` 都 `LoadIconW`，未配对释放（资源图标句柄不应 `DestroyIcon`，但重复加载无缓存） | 缓存图标句柄，退出时不释放（或按文档处理） |
+| L13 | `src/config.c:67-83` | `SaveConfig` 逐项写入失败不检查，仅最后 flush 检查；非原子写入，崩溃可能留半截文件 | 先写临时文件再 `MoveFileEx(REPLACE_EXISTING)` 原子替换 |
+| L14 | `src/system_ops.c:126-138` | `SetAutorun` 的 `RegSetValueEx`/`RegDeleteValue` 返回值忽略；禁用时仍 `RegCreateKeyEx` 建键 | 检查返回值并记录日志；禁用时用 `RegOpenKeyEx` |
+| L15 | `resources/resource.rc` | 版本信息整段注释，无文件版本/公司信息，文件属性页空白 | 启用并填写版本信息 |
+| L16 | `src/main.c` | 忽略 `lpCmdLine`，无命令行帮助；无未处理异常过滤 | 至少支持 `--help`/`--version`，加 `SetUnhandledExceptionFilter` |
+| L17 | 全局 | 10+ 全局可变状态，无封装、难测试；字符串全硬编码中文，无本地化 | 逐步收敛为 AppContext 结构；字符串进资源文件 |
+| L18 | `src/gui.c:394-397` | `WM_CLOSE` 直接隐藏到托盘，无提示，用户可能以为程序已退出 | 首次关闭时提示“已最小化到托盘”，或提供设置项 |
+| L19 | `src/gui.c:377-385` | 托盘仅响应双击/左键按下，缺少键盘可达性（`NIN_KEYSELECT`） | 补键盘激活支持 |
+
+---
+
+## 6. 工程化与仓库问题
+
+| # | 问题 | 影响 |
+|---|---|---|
+| E1 | **无 `.gitignore`**，`Shutdown.exe`、`build/`、`config.ini` 都可能被误提交（`Shutdown.exe` 已在库中） | 仓库膨胀、二进制与源码脱节、无法确认 exe 与源码是否一致 |
+| E2 | **无 `LICENSE`** | 默认保留所有权利，他人不能合法使用/分发 |
+| E3 | **README 仅 `# Shutdwon`**（标题还拼错：Shutdwon vs Shutdown），无构建/使用说明 | 新人无法上手 |
+| E4 | **CI 仅 `workflow_dispatch`**，无 push/PR 触发、无测试、无警告门禁、无 CodeQL | 改动无自动验证，回归靠人肉 |
+| E5 | **无测试**（单元/集成/冒烟均无） | 定时/闲置/配置等逻辑无法回归 |
+| E6 | **无代码签名**（Authenticode） | 用户运行会触发 SmartScreen 警告，杀软误报率上升 |
+| E7 | **无安装/打包**（无 `install()`、无 CPack/Inno Setup） | 分发只能靠手动拷贝 exe |
+| E8 | **无 `.editorconfig`/格式化配置** | 风格靠自觉 |
+| E9 | `CMakeLists.txt` 未链接 `ComCtl32`（`gui.c` 包含 `<commctrl.h>`） | 目前未直接调用 ComCtl API 所以能编过，但属于隐患；应补链接或去掉包含 |
+| E10 | `Shutdown.exe` 与源码版本关系不明（无 tag/release） | 无法追溯二进制来源 |
+
+---
+
+## 7. 做得好的地方（值得保留）
+
+1. **关机双方案**：原生 `InitiateSystemShutdownExW` 优先 + `shutdown.exe` 回退，并处理了 `ERROR_NOT_ALL_ASSIGNED`，比只用命令行更健壮。
+2. **防劫持意识**：`RunShutdownCommand` 用 `GetSystemDirectoryW` 拼完整路径，避免当前目录同名 exe 劫持（只差 S2 的缓冲区和 M1 的回退分支）。
+3. **托盘细节到位**：`NIM_DELETE` 清幽灵图标、`NIM_SETVERSION` v4、`TrackPopupMenu` 后 `PostMessage(WM_NULL)` 防卡死，都是 Win7 兼容的正确做法。
+4. **安全字符串**：全程用 `swprintf_s`/`wcscpy_s`/`ARRAYSIZE`，未发现 `strcpy`/`sprintf` 类危险调用。
+5. **句柄管理基本完整**：Token、进程、注册表键、查找句柄、菜单、字体在正常路径下都关闭（问题在异常路径，见 M8/L11）。
+6. **DPI 感知**：主动启用 `PER_MONITOR_AWARE_V2` 并回退到 `SetProcessDPIAware`，方向正确（只差布局缩放）。
+7. **单实例**：互斥量 + `FindWindow` 唤起已运行实例，体验好（只差 H4 的命名空间）。
+8. **中文注释详尽**，关键取舍（双方案、托盘 v4、字体回退）都有说明。
+
+---
+
+## 8. 修复优先级建议
+
+**P0（本次必须修）**
+- S1 `%lu` 误用、S2 缓冲区过小、S3 死代码、S4 无入口组合校验
+- H1 倒计时钳制、H5 保存返回值检查
+
+**P1（下个版本）**
+- H2 定时触发改为 `>=` 语义、H3 自启引号、H4 互斥量命名空间、H6 取消逻辑收敛
+- M2 去掉 `SetCurrentDirectory`、M5 固定窗口尺寸、M14 配置迁移到 `%LOCALAPPDATA%`
+- E1 `.gitignore` + 移除 `Shutdown.exe`、E2 `LICENSE`、E3 README、E4 CI 改为 push/PR 触发
+
+**P2（持续改进）**
+- L1 提升 `_WIN32_WINNT`、L2 警告与加固选项、L15 版本信息、E5 补冒烟测试、E6 代码签名
+- M6 DPI 布局缩放、M7 键盘导航、L17 本地化
+
+---
+
+## 9. 附：审计方法与局限
+
+- 本报告基于静态代码审查，未在 Windows 环境实际编译运行；涉及 Win32 API 语义（如 `TrackPopupMenu` 的 `WM_COMMAND`、`GetSysColorBrush` 共享画刷、`LoadIcon` 句柄所有权）均按官方文档理解。
+- 未做动态分析（无 ProcMon/WinDbg/杀软沙箱），未验证 `Shutdown.exe` 与源码的一致性。
+- 行号基于当前分支 `arena/0a4dd2e4-shutdwon` 的文件内容，修复后行号会漂移，建议以符号名为准定位。
+
+---
+
+*审计人：Arena Agent · 2026-12-04*

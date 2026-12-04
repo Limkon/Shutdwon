@@ -25,55 +25,130 @@ static void EnableDpiAwareness(void) {
             return;
         }
     }
-    // 回退：Win7/8 系统级 DPI 感知
+    // 回退：Win7/8 系统级 DPI 感知（user32 本就已加载，无需 LoadLibrary）
     typedef BOOL (WINAPI *PFN_SetProcessDPIAware)(void);
-    HMODULE hUser32Load = LoadLibraryW(L"user32.dll");
-    if (hUser32Load) {
+    if (hUser32) {
         PFN_SetProcessDPIAware pfnSetDPIAware =
-            (PFN_SetProcessDPIAware)GetProcAddress(hUser32Load, "SetProcessDPIAware");
+            (PFN_SetProcessDPIAware)GetProcAddress(hUser32, "SetProcessDPIAware");
         if (pfnSetDPIAware) {
             pfnSetDPIAware();
         }
-        FreeLibrary(hUser32Load);
     }
 }
 
+static int GetSystemDpi(void) {
+    HMODULE hUser32 = GetModuleHandleW(L"user32.dll");
+    if (hUser32) {
+        typedef UINT (WINAPI *PFN_GetDpiForSystem)(void);
+        PFN_GetDpiForSystem pfn = (PFN_GetDpiForSystem)GetProcAddress(hUser32, "GetDpiForSystem");
+        if (pfn) {
+            UINT dpi = pfn();
+            if (dpi > 0) return (int)dpi;
+        }
+    }
+    return 96;
+}
+
+// 从资源表加载文本并弹出消息框，避免源码内散落中文字面量
+static void ShowResMessage(HWND owner, int msgId, int titleId, UINT flags) {
+    WCHAR msg[1024];
+    WCHAR title[256];
+    LoadAppString(msgId, msg, ARRAYSIZE(msg));
+    LoadAppString(titleId, title, ARRAYSIZE(title));
+    MessageBoxW(owner, msg, title, flags);
+}
+
+static LONG CALLBACK UnhandledExceptionFilter(EXCEPTION_POINTERS* p) {
+    (void)p;
+    ShowResMessage(NULL, IDS_MSG_UNHANDLED, IDS_TITLE_ERROR, MB_OK | MB_ICONERROR | MB_TOPMOST);
+    return EXCEPTION_EXECUTE_HANDLER;
+}
+
+// 确定配置文件路径：优先 %LOCALAPPDATA%\ShutdownTray\config.ini，兼容旧 exe 目录
+static BOOL DetermineConfigPath(const WCHAR* exeDir) {
+    WCHAR localAppData[MAX_PATH];
+    DWORD len = GetEnvironmentVariableW(L"LOCALAPPDATA", localAppData, ARRAYSIZE(localAppData));
+    if (len > 0 && len < ARRAYSIZE(localAppData)) {
+        WCHAR dir[MAX_PATH];
+        if (swprintf_s(dir, ARRAYSIZE(dir), L"%ls\\ShutdownTray", localAppData) >= 0) {
+            CreateDirectoryW(dir, NULL); // 已存在则忽略
+            if (swprintf_s(g_app.config_file_path, ARRAYSIZE(g_app.config_file_path), L"%ls\\%ls", dir, CONFIG_FILE_BASE_NAME) >= 0) {
+                // 迁移：旧文件存在且新文件不存在则复制
+                DWORD attr = GetFileAttributesW(g_app.config_file_path);
+                if (attr == INVALID_FILE_ATTRIBUTES) {
+                    WCHAR oldPath[MAX_PATH];
+                    if (swprintf_s(oldPath, ARRAYSIZE(oldPath), L"%ls\\%ls", exeDir, CONFIG_FILE_BASE_NAME) >= 0) {
+                        if (GetFileAttributesW(oldPath) != INVALID_FILE_ATTRIBUTES) {
+                            CopyFileW(oldPath, g_app.config_file_path, FALSE);
+                        }
+                    }
+                }
+                return TRUE;
+            }
+        }
+    }
+    // 回退：exe 目录
+    if (swprintf_s(g_app.config_file_path, ARRAYSIZE(g_app.config_file_path), L"%ls\\%ls", exeDir, CONFIG_FILE_BASE_NAME) >= 0) {
+        return TRUE;
+    }
+    return FALSE;
+}
+
 int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrev, LPWSTR lpCmdLine, int nCmdShow) {
+    (void)hPrev;
+    (void)nCmdShow;
+    SetUnhandledExceptionFilter(UnhandledExceptionFilter);
+
+    // 命令行：--help / -h / /? 显示帮助；--version 显示版本
+    if (lpCmdLine && (wcsstr(lpCmdLine, L"--help") || wcsstr(lpCmdLine, L"-h") || wcsstr(lpCmdLine, L"/?"))) {
+        ShowResMessage(NULL, IDS_HELP_TEXT, IDS_TITLE_HELP, MB_OK | MB_ICONINFORMATION | MB_TOPMOST);
+        return 0;
+    }
+    if (lpCmdLine && wcsstr(lpCmdLine, L"--version")) {
+        ShowResMessage(NULL, IDS_APP_VERSION, IDS_TITLE_ABOUT, MB_OK | MB_ICONINFORMATION | MB_TOPMOST);
+        return 0;
+    }
+
     // 启用 DPI 感知（必须在创建任何窗口之前）
     EnableDpiAwareness();
 
-    // 设置工作目录
+    // 确定程序所在目录（不改变进程工作目录，避免 DLL 劫持面扩大）
+    WCHAR exePath[MAX_PATH];
+    DWORD exeLen = GetModuleFileNameW(NULL, exePath, MAX_PATH);
+    if (exeLen == 0 || exeLen >= MAX_PATH) {
+        ShowResMessage(NULL, IDS_ERR_NO_PATH, IDS_TITLE_START_FAIL, MB_OK | MB_ICONERROR | MB_TOPMOST);
+        return 1;
+    }
     WCHAR exeDir[MAX_PATH];
-    GetModuleFileNameW(NULL, exeDir, MAX_PATH);
+    if (swprintf_s(exeDir, ARRAYSIZE(exeDir), L"%ls", exePath) < 0) {
+        ShowResMessage(NULL, IDS_ERR_NO_DIR, IDS_TITLE_START_FAIL, MB_OK | MB_ICONERROR | MB_TOPMOST);
+        return 1;
+    }
     WCHAR* p = wcsrchr(exeDir, L'\\');
     if (p != NULL) {
         *p = L'\0';
-        if (!SetCurrentDirectoryW(exeDir)) {
-            MessageBoxW(NULL, L"致命错误：无法设置程序工作目录！请检查程序权限或放置位置。", L"程序启动失败", MB_OK | MB_ICONERROR | MB_TOPMOST);
-            return 1;
-        }
     } else {
-        MessageBoxW(NULL, L"致命错误：无法确定程序所在目录！请将程序放置在有效位置。", L"程序启动失败", MB_OK | MB_ICONERROR | MB_TOPMOST);
+        ShowResMessage(NULL, IDS_ERR_NO_DIR, IDS_TITLE_START_FAIL, MB_OK | MB_ICONERROR | MB_TOPMOST);
         return 1;
     }
 
     // 确定配置文件路径
-    swprintf_s(g_config_file_path, ARRAYSIZE(g_config_file_path), L"%s\\%s", exeDir, CONFIG_FILE_BASE_NAME);
-
-    // 测试写入权限
-    FILE* testConfigFile = _wfopen(g_config_file_path, L"a");
-    if (!testConfigFile) {
-        MessageBoxW(NULL,
-                             L"致命错误：程序所在目录无写入权限！\n\n"
-                             L"请将本程序 (ShutdownTray.exe) 移动到桌面、文档、下载等您拥有完全写入权限的目录，然后再次运行。\n"
-                             L"错误码: %lu",
-                             L"权限不足，无法启动", MB_OK | MB_ICONERROR | MB_TOPMOST);
+    if (!DetermineConfigPath(exeDir)) {
+        ShowResMessage(NULL, IDS_ERR_NO_CONFIG_PATH, IDS_TITLE_START_FAIL, MB_OK | MB_ICONERROR | MB_TOPMOST);
         return 1;
     }
-    fclose(testConfigFile);
 
-    // 互斥量以确保单实例运行
-    g_hMutex = CreateMutexW(NULL, TRUE, MUTEX_NAME);
+    // 互斥量以确保单实例运行（Local\ 命名空间，普通用户可创建）
+    g_app.hMutex = CreateMutexW(NULL, TRUE, MUTEX_NAME);
+    if (!g_app.hMutex) {
+        DWORD err = GetLastError();
+        WCHAR fmt[256], msg[512], title[256];
+        LoadAppString(IDS_FMT_MUTEX_FAIL, fmt, ARRAYSIZE(fmt));
+        LoadAppString(IDS_TITLE_START_FAIL, title, ARRAYSIZE(title));
+        swprintf_s(msg, ARRAYSIZE(msg), fmt, err);
+        MessageBoxW(NULL, msg, title, MB_OK | MB_ICONERROR | MB_TOPMOST);
+        return 1;
+    }
     if (GetLastError() == ERROR_ALREADY_EXISTS) {
         HWND existing_hwnd = FindWindowW(MAIN_WINDOW_CLASS, NULL);
         if (existing_hwnd) {
@@ -83,35 +158,40 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrev, LPWSTR lpCmdLine, int 
             SetWindowPos(existing_hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
             SetForegroundWindow(existing_hwnd);
         }
-        if (g_hMutex) CloseHandle(g_hMutex);
+        CloseHandle(g_app.hMutex);
+        g_app.hMutex = NULL;
         return 0;
     }
 
     // 加载配置
-    if (!LoadConfig(g_config_file_path)) {
-        if (g_hMutex) CloseHandle(g_hMutex);
+    if (!LoadConfig(g_app.config_file_path)) {
+        CloseHandle(g_app.hMutex);
+        g_app.hMutex = NULL;
         return 1;
     }
 
     // 设置开机启动
-    SetAutorun(g_config.enable_autorun);
+    SetAutorun(g_app.config.enable_autorun);
 
-    // 根据当前时间初始化 g_shutdown_executed_today
+    // 根据当前时间初始化 g_app.shutdown_executed_today
     SYSTEMTIME st_init;
-    GetLocalTime(&st_init);
-    long current_total_seconds_init = st_init.wHour * 3600 + st_init.wMinute * 60 + st_init.wSecond;
-    long scheduled_total_seconds_init = g_config.shutdown_hour * 3600 + g_config.shutdown_minute * 60;
+    long current_total_seconds_init;
+    long scheduled_total_seconds_init;
 
-    if (g_config.enable_timed_shutdown) {
+    GetLocalTime(&st_init);
+    current_total_seconds_init = st_init.wHour * 3600 + st_init.wMinute * 60 + st_init.wSecond;
+    scheduled_total_seconds_init = g_app.config.shutdown_hour * 3600 + g_app.config.shutdown_minute * 60;
+
+    if (g_app.config.enable_timed_shutdown) {
         if (current_total_seconds_init >= scheduled_total_seconds_init) {
-            g_shutdown_executed_today = TRUE;
+            g_app.shutdown_executed_today = TRUE;
         } else {
-            g_shutdown_executed_today = FALSE;
+            g_app.shutdown_executed_today = FALSE;
         }
     } else {
-        g_shutdown_executed_today = FALSE;
+        g_app.shutdown_executed_today = FALSE;
     }
-    g_last_handled_day_for_timed_shutdown = st_init.wDay;
+    g_app.last_handled_date_stamp = (DWORD)st_init.wYear * 10000 + (DWORD)st_init.wMonth * 100 + (DWORD)st_init.wDay;
 
     // 初始化 GetLastInputInfo
     InitializeGetLastInputInfo();
@@ -124,9 +204,10 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrev, LPWSTR lpCmdLine, int 
     wc.hIcon = LoadIconW(hInstance, MAKEINTRESOURCE(IDI_APPICON));
     wc.hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1);
     if (!RegisterClassW(&wc)) {
-        MessageBoxW(NULL, L"致命错误：无法注册主窗口类！程序将无法运行。", L"程序启动失败", MB_OK | MB_ICONERROR | MB_TOPMOST);
+        ShowResMessage(NULL, IDS_ERR_REGISTER_MAIN, IDS_TITLE_START_FAIL, MB_OK | MB_ICONERROR | MB_TOPMOST);
         CleanupGetLastInputInfo();
-        if (g_hMutex) CloseHandle(g_hMutex);
+        CloseHandle(g_app.hMutex);
+        g_app.hMutex = NULL;
         return 1;
     }
 
@@ -135,47 +216,51 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrev, LPWSTR lpCmdLine, int 
     wc.hIcon = NULL;
     wc.hbrBackground = NULL;
     if (!RegisterClassW(&wc)) {
-        MessageBoxW(NULL, L"致命错误：无法注册隐藏窗口类！程序将无法接收定时器消息。", L"程序启动失败", MB_OK | MB_ICONERROR | MB_TOPMOST);
+        ShowResMessage(NULL, IDS_ERR_REGISTER_HIDDEN, IDS_TITLE_START_FAIL, MB_OK | MB_ICONERROR | MB_TOPMOST);
         CleanupGetLastInputInfo();
-        if (g_hMutex) CloseHandle(g_hMutex);
+        CloseHandle(g_app.hMutex);
+        g_app.hMutex = NULL;
         return 1;
     }
 
     // 创建隐藏窗口
-    g_hHiddenWindow = CreateWindowExW(0, HIDDEN_WINDOW_CLASS, L"ShutdownAssistantHiddenWindow", 0, 0, 0, 0, 0, NULL, NULL, hInstance, NULL);
-    if (!g_hHiddenWindow) {
-        MessageBoxW(NULL, L"致命错误：无法创建隐藏窗口！程序将无法运行。", L"程序启动失败", MB_OK | MB_ICONERROR | MB_TOPMOST);
+    g_app.hHiddenWindow = CreateWindowExW(0, HIDDEN_WINDOW_CLASS, L"ShutdownAssistantHiddenWindow", 0, 0, 0, 0, 0, NULL, NULL, hInstance, NULL);
+    if (!g_app.hHiddenWindow) {
+        ShowResMessage(NULL, IDS_ERR_CREATE_HIDDEN, IDS_TITLE_START_FAIL, MB_OK | MB_ICONERROR | MB_TOPMOST);
         CleanupGetLastInputInfo();
-        if (g_hMutex) CloseHandle(g_hMutex);
+        CloseHandle(g_app.hMutex);
+        g_app.hMutex = NULL;
         return 1;
     }
 
-    // 创建主窗口（高度 430：三行状态栏 + 新控件）
-    int initialCmdShow = g_config.hide_main_window ? SW_HIDE : SW_SHOW;
-    g_hMainWindow = CreateWindowExW(
-        0, MAIN_WINDOW_CLASS, L"定时闲置关机助手",
-        WS_OVERLAPPEDWINDOW | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
-        CW_USEDEFAULT, CW_USEDEFAULT, 430, 430,
+    // 创建主窗口（固定尺寸，避免布局错位；按 DPI 缩放）
+    int dpi = GetSystemDpi();
+    int winW = MulDiv(430, dpi, 96);
+    int winH = MulDiv(430, dpi, 96);
+    int initialCmdShow = g_app.config.hide_main_window ? SW_HIDE : SW_SHOW;
+    g_app.hMainWindow = CreateWindowExW(
+        0, MAIN_WINDOW_CLASS, LoadAppString(IDS_APP_TITLE, g_app.windowTitle, ARRAYSIZE(g_app.windowTitle)) ? g_app.windowTitle : L"",
+        WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
+        CW_USEDEFAULT, CW_USEDEFAULT, winW, winH,
         NULL, NULL, hInstance, NULL);
 
-    if (!g_hMainWindow) {
-        MessageBoxW(NULL, L"致命错误：无法创建主界面窗口！程序将无法运行。", L"程序启动失败", MB_OK | MB_ICONERROR | MB_TOPMOST);
-        DestroyWindow(g_hHiddenWindow);
+    if (!g_app.hMainWindow) {
+        ShowResMessage(NULL, IDS_ERR_CREATE_MAIN, IDS_TITLE_START_FAIL, MB_OK | MB_ICONERROR | MB_TOPMOST);
+        DestroyWindow(g_app.hHiddenWindow);
         CleanupGetLastInputInfo();
-        if (g_hMutex) CloseHandle(g_hMutex);
+        CloseHandle(g_app.hMutex);
+        g_app.hMutex = NULL;
         return 1;
     }
 
-    // 按配置初始化托盘图标（主窗口已创建，g_hMainWindow 有效）
+    // 按配置初始化托盘图标（主窗口已创建，g_app.hMainWindow 有效）
     InitTrayIconIfConfigured();
 
-    // ★ 移除了按配置更新按钮文案的逻辑，固定显示“隐藏后台”
-
     ApplyConfigToGUI();
-    ShowWindow(g_hMainWindow, initialCmdShow);
-    UpdateWindow(g_hMainWindow);
+    ShowWindow(g_app.hMainWindow, initialCmdShow);
+    UpdateWindow(g_app.hMainWindow);
 
-    SetShutdownTimers(); 
+    SetShutdownTimers();
 
     // 消息循环
     MSG msg;
@@ -186,8 +271,17 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrev, LPWSTR lpCmdLine, int 
 
     // 清理资源
     CleanupTrayIcon();
+    if (g_app.hMainWindow && IsWindow(g_app.hMainWindow)) {
+        DestroyWindow(g_app.hMainWindow);
+    }
+    if (g_app.hHiddenWindow && IsWindow(g_app.hHiddenWindow)) {
+        DestroyWindow(g_app.hHiddenWindow);
+    }
     CleanupGetLastInputInfo();
-    if (g_hMutex) CloseHandle(g_hMutex);
+    if (g_app.hMutex) {
+        CloseHandle(g_app.hMutex);
+        g_app.hMutex = NULL;
+    }
     UnregisterClassW(MAIN_WINDOW_CLASS, hInstance);
     UnregisterClassW(HIDDEN_WINDOW_CLASS, hInstance);
     return (int)msg.wParam;

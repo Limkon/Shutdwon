@@ -1,81 +1,143 @@
 #include "../include/config.h"
 
-// --- Helper Functions ---
-BOOL GetPrivateProfileBoolW(LPCWSTR lpAppName, LPCWSTR lpKeyName, BOOL fDefault, LPCWSTR lpFileName) {
-    WCHAR szRet[8];
+// --- Helper Functions (internal) ---
+static BOOL GetPrivateProfileBoolW(LPCWSTR lpAppName, LPCWSTR lpKeyName, BOOL fDefault, LPCWSTR lpFileName) {
+    WCHAR szRet[32];
     GetPrivateProfileStringW(lpAppName, lpKeyName, fDefault ? L"true" : L"false", szRet, ARRAYSIZE(szRet), lpFileName);
-    return (wcscmp(szRet, L"true") == 0);
+    if (_wcsicmp(szRet, L"true") == 0 || _wcsicmp(szRet, L"1") == 0 ||
+        _wcsicmp(szRet, L"yes") == 0 || _wcsicmp(szRet, L"on") == 0) {
+        return TRUE;
+    }
+    if (_wcsicmp(szRet, L"false") == 0 || _wcsicmp(szRet, L"0") == 0 ||
+        _wcsicmp(szRet, L"no") == 0 || _wcsicmp(szRet, L"off") == 0) {
+        return FALSE;
+    }
+    return fDefault;
 }
 
-BOOL WritePrivateProfileBoolW(LPCWSTR lpAppName, LPCWSTR lpKeyName, BOOL fValue, LPCWSTR lpFileName) {
+static BOOL WritePrivateProfileBoolW(LPCWSTR lpAppName, LPCWSTR lpKeyName, BOOL fValue, LPCWSTR lpFileName) {
     return WritePrivateProfileStringW(lpAppName, lpKeyName, fValue ? L"true" : L"false", lpFileName);
 }
 
-BOOL WritePrivateProfileIntW(LPCWSTR lpAppName, LPCWSTR lpKeyName, int iValue, LPCWSTR lpFileName) {
+static BOOL WritePrivateProfileIntW(LPCWSTR lpAppName, LPCWSTR lpKeyName, int iValue, LPCWSTR lpFileName) {
     WCHAR szValue[16];
     swprintf_s(szValue, ARRAYSIZE(szValue), L"%d", iValue);
     return WritePrivateProfileStringW(lpAppName, lpKeyName, szValue, lpFileName);
 }
 
+static void ClampConfig(void) {
+    if (g_app.config.shutdown_hour < SHUTDOWN_HOUR_MIN) g_app.config.shutdown_hour = SHUTDOWN_HOUR_MIN;
+    if (g_app.config.shutdown_hour > SHUTDOWN_HOUR_MAX) g_app.config.shutdown_hour = SHUTDOWN_HOUR_MAX;
+    if (g_app.config.shutdown_minute < SHUTDOWN_MINUTE_MIN) g_app.config.shutdown_minute = SHUTDOWN_MINUTE_MIN;
+    if (g_app.config.shutdown_minute > SHUTDOWN_MINUTE_MAX) g_app.config.shutdown_minute = SHUTDOWN_MINUTE_MAX;
+    if (g_app.config.idle_minutes < 0) g_app.config.idle_minutes = 0;
+    if (g_app.config.idle_minutes > IDLE_MINUTES_MAX) g_app.config.idle_minutes = IDLE_MINUTES_MAX;
+    if (g_app.config.countdown_seconds < COUNTDOWN_MIN_SECONDS) g_app.config.countdown_seconds = COUNTDOWN_MIN_SECONDS;
+    if (g_app.config.countdown_seconds > COUNTDOWN_MAX_SECONDS) g_app.config.countdown_seconds = COUNTDOWN_MAX_SECONDS;
+}
+
+static BOOL WriteDefaultConfigFile(const WCHAR* configPath) {
+    FILE* f_create = _wfopen(configPath, L"w,ccs=UTF-16LE");
+    if (!f_create) {
+        DWORD err = GetLastError();
+        WCHAR fmt[256];
+        WCHAR msg[512];
+        WCHAR title[128];
+        LoadAppString(IDS_FMT_CONFIG_CREATE_FAIL, fmt, ARRAYSIZE(fmt));
+        LoadAppString(IDS_TITLE_CONFIG_FAIL, title, ARRAYSIZE(title));
+        swprintf_s(msg, ARRAYSIZE(msg), fmt, err);
+        MessageBoxW(NULL, msg, title, MB_OK | MB_ICONERROR | MB_TOPMOST);
+        return FALSE;
+    }
+    fwprintf(f_create, L"[%ls]\n", CONFIG_SECTION_NAME);
+    fwprintf(f_create, L"EnableAutorun=%ls\n", g_app.config.enable_autorun ? L"true" : L"false");
+    fwprintf(f_create, L"EnableTimedShutdown=%ls\n", g_app.config.enable_timed_shutdown ? L"true" : L"false");
+    fwprintf(f_create, L"ShutdownHour=%d\n", g_app.config.shutdown_hour);
+    fwprintf(f_create, L"ShutdownMinute=%d\n", g_app.config.shutdown_minute);
+    fwprintf(f_create, L"EnableIdleShutdown=%ls\n", g_app.config.enable_idle_shutdown ? L"true" : L"false");
+    fwprintf(f_create, L"IdleMinutes=%d\n", g_app.config.idle_minutes);
+    fwprintf(f_create, L"CountdownSeconds=%d\n", g_app.config.countdown_seconds);
+    fwprintf(f_create, L"HideMainWindow=%ls\n", g_app.config.hide_main_window ? L"true" : L"false");
+    fwprintf(f_create, L"ShowTrayIcon=%ls\n", g_app.config.show_tray_icon ? L"true" : L"false");
+    fclose(f_create);
+    return TRUE;
+}
+
 // --- Configuration Functions ---
 BOOL LoadConfig(const WCHAR* configPath) {
-    g_config.enable_autorun = FALSE;
-    g_config.enable_timed_shutdown = FALSE;
-    g_config.shutdown_hour = 0;
-    g_config.shutdown_minute = 0;
-    g_config.enable_idle_shutdown = FALSE;
-    g_config.idle_minutes = 0;
-    g_config.countdown_seconds = 30;
-    g_config.hide_main_window = FALSE;
-    g_config.show_tray_icon = TRUE;
-
     WIN32_FIND_DATAW findData;
-    HANDLE hFind = FindFirstFileW(configPath, &findData);
+    HANDLE hFind;
+    BOOL needDefault = FALSE;
+
+    g_app.config.enable_autorun = FALSE;
+    g_app.config.enable_timed_shutdown = FALSE;
+    g_app.config.shutdown_hour = 0;
+    g_app.config.shutdown_minute = 0;
+    g_app.config.enable_idle_shutdown = FALSE;
+    g_app.config.idle_minutes = 0;
+    g_app.config.countdown_seconds = 30;
+    g_app.config.hide_main_window = FALSE;
+    g_app.config.show_tray_icon = TRUE;
+
+    hFind = FindFirstFileW(configPath, &findData);
     if (hFind == INVALID_HANDLE_VALUE) {
-        FILE* f_create = _wfopen(configPath, L"w,ccs=UTF-16LE");
-        if (!f_create) {
-            MessageBoxW(NULL, L"致命错误：无法创建配置文件！请检查程序权限。\n尝试将程序放在桌面或“文档”等有写入权限的目录。\n错误码: %lu", L"配置文件创建失败", MB_OK | MB_ICONERROR | MB_TOPMOST);
+        needDefault = TRUE;
+    } else {
+        // 空文件（如启动写权限测试留下的空文件）也写入默认值
+        if (findData.nFileSizeHigh == 0 && findData.nFileSizeLow == 0) {
+            needDefault = TRUE;
+        }
+        FindClose(hFind);
+    }
+    if (needDefault) {
+        if (!WriteDefaultConfigFile(configPath)) {
             return FALSE;
         }
-        fwprintf(f_create, L"[%ls]\n", CONFIG_SECTION_NAME);
-        fwprintf(f_create, L"EnableAutorun=%ls\n", g_config.enable_autorun ? L"true" : L"false");
-        fwprintf(f_create, L"EnableTimedShutdown=%ls\n", g_config.enable_timed_shutdown ? L"true" : L"false");
-        fwprintf(f_create, L"ShutdownHour=%d\n", g_config.shutdown_hour);
-        fwprintf(f_create, L"ShutdownMinute=%d\n", g_config.shutdown_minute);
-        fwprintf(f_create, L"EnableIdleShutdown=%ls\n", g_config.enable_idle_shutdown ? L"true" : L"false");
-        fwprintf(f_create, L"IdleMinutes=%d\n", g_config.idle_minutes);
-        fwprintf(f_create, L"CountdownSeconds=%d\n", g_config.countdown_seconds);
-        fwprintf(f_create, L"HideMainWindow=%ls\n", g_config.hide_main_window ? L"true" : L"false");
-        fwprintf(f_create, L"ShowTrayIcon=%ls\n", g_config.show_tray_icon ? L"true" : L"false");
-        fclose(f_create);
     }
-    FindClose(hFind);
 
-    g_config.enable_autorun = GetPrivateProfileBoolW(CONFIG_SECTION_NAME, L"EnableAutorun", g_config.enable_autorun, configPath);
-    g_config.enable_timed_shutdown = GetPrivateProfileBoolW(CONFIG_SECTION_NAME, L"EnableTimedShutdown", g_config.enable_timed_shutdown, configPath);
-    g_config.shutdown_hour = GetPrivateProfileIntW(CONFIG_SECTION_NAME, L"ShutdownHour", g_config.shutdown_hour, configPath);
-    g_config.shutdown_minute = GetPrivateProfileIntW(CONFIG_SECTION_NAME, L"ShutdownMinute", g_config.shutdown_minute, configPath);
-    g_config.enable_idle_shutdown = GetPrivateProfileBoolW(CONFIG_SECTION_NAME, L"EnableIdleShutdown", g_config.enable_idle_shutdown, configPath);
-    g_config.idle_minutes = GetPrivateProfileIntW(CONFIG_SECTION_NAME, L"IdleMinutes", g_config.idle_minutes, configPath);
-    g_config.countdown_seconds = GetPrivateProfileIntW(CONFIG_SECTION_NAME, L"CountdownSeconds", g_config.countdown_seconds, configPath);
-    g_config.hide_main_window = GetPrivateProfileBoolW(CONFIG_SECTION_NAME, L"HideMainWindow", g_config.hide_main_window, configPath);
-    g_config.show_tray_icon = GetPrivateProfileBoolW(CONFIG_SECTION_NAME, L"ShowTrayIcon", g_config.show_tray_icon, configPath);
+    g_app.config.enable_autorun = GetPrivateProfileBoolW(CONFIG_SECTION_NAME, L"EnableAutorun", g_app.config.enable_autorun, configPath);
+    g_app.config.enable_timed_shutdown = GetPrivateProfileBoolW(CONFIG_SECTION_NAME, L"EnableTimedShutdown", g_app.config.enable_timed_shutdown, configPath);
+    g_app.config.shutdown_hour = GetPrivateProfileIntW(CONFIG_SECTION_NAME, L"ShutdownHour", g_app.config.shutdown_hour, configPath);
+    g_app.config.shutdown_minute = GetPrivateProfileIntW(CONFIG_SECTION_NAME, L"ShutdownMinute", g_app.config.shutdown_minute, configPath);
+    g_app.config.enable_idle_shutdown = GetPrivateProfileBoolW(CONFIG_SECTION_NAME, L"EnableIdleShutdown", g_app.config.enable_idle_shutdown, configPath);
+    g_app.config.idle_minutes = GetPrivateProfileIntW(CONFIG_SECTION_NAME, L"IdleMinutes", g_app.config.idle_minutes, configPath);
+    g_app.config.countdown_seconds = GetPrivateProfileIntW(CONFIG_SECTION_NAME, L"CountdownSeconds", g_app.config.countdown_seconds, configPath);
+    g_app.config.hide_main_window = GetPrivateProfileBoolW(CONFIG_SECTION_NAME, L"HideMainWindow", g_app.config.hide_main_window, configPath);
+    g_app.config.show_tray_icon = GetPrivateProfileBoolW(CONFIG_SECTION_NAME, L"ShowTrayIcon", g_app.config.show_tray_icon, configPath);
 
+    ClampConfig();
     return TRUE;
 }
 
 BOOL SaveConfig(const WCHAR* configPath) {
-    WritePrivateProfileBoolW(CONFIG_SECTION_NAME, L"EnableAutorun", g_config.enable_autorun, configPath);
-    WritePrivateProfileBoolW(CONFIG_SECTION_NAME, L"EnableTimedShutdown", g_config.enable_timed_shutdown, configPath);
-    WritePrivateProfileIntW(CONFIG_SECTION_NAME, L"ShutdownHour", g_config.shutdown_hour, configPath);
-    WritePrivateProfileIntW(CONFIG_SECTION_NAME, L"ShutdownMinute", g_config.shutdown_minute, configPath);
-    WritePrivateProfileBoolW(CONFIG_SECTION_NAME, L"EnableIdleShutdown", g_config.enable_idle_shutdown, configPath);
-    WritePrivateProfileIntW(CONFIG_SECTION_NAME, L"IdleMinutes", g_config.idle_minutes, configPath);
-    WritePrivateProfileIntW(CONFIG_SECTION_NAME, L"CountdownSeconds", g_config.countdown_seconds, configPath);
-    WritePrivateProfileBoolW(CONFIG_SECTION_NAME, L"HideMainWindow", g_config.hide_main_window, configPath);
-    WritePrivateProfileBoolW(CONFIG_SECTION_NAME, L"ShowTrayIcon", g_config.show_tray_icon, configPath);
+    // 原子写入：先写临时文件，成功后再替换，避免崩溃留半截文件
+    WCHAR tmpPath[MAX_PATH];
+    BOOL ok = TRUE;
 
-    if (WritePrivateProfileStringW(NULL, NULL, NULL, configPath) == 0) {
+    ClampConfig();
+
+    if (swprintf_s(tmpPath, ARRAYSIZE(tmpPath), L"%ls.tmp", configPath) < 0) {
+        return FALSE;
+    }
+    // 若目标文件存在，先复制为临时文件的基底，保证未改动的键不丢失
+    CopyFileW(configPath, tmpPath, FALSE);
+
+    ok = ok && WritePrivateProfileBoolW(CONFIG_SECTION_NAME, L"EnableAutorun", g_app.config.enable_autorun, tmpPath);
+    ok = ok && WritePrivateProfileBoolW(CONFIG_SECTION_NAME, L"EnableTimedShutdown", g_app.config.enable_timed_shutdown, tmpPath);
+    ok = ok && WritePrivateProfileIntW(CONFIG_SECTION_NAME, L"ShutdownHour", g_app.config.shutdown_hour, tmpPath);
+    ok = ok && WritePrivateProfileIntW(CONFIG_SECTION_NAME, L"ShutdownMinute", g_app.config.shutdown_minute, tmpPath);
+    ok = ok && WritePrivateProfileBoolW(CONFIG_SECTION_NAME, L"EnableIdleShutdown", g_app.config.enable_idle_shutdown, tmpPath);
+    ok = ok && WritePrivateProfileIntW(CONFIG_SECTION_NAME, L"IdleMinutes", g_app.config.idle_minutes, tmpPath);
+    ok = ok && WritePrivateProfileIntW(CONFIG_SECTION_NAME, L"CountdownSeconds", g_app.config.countdown_seconds, tmpPath);
+    ok = ok && WritePrivateProfileBoolW(CONFIG_SECTION_NAME, L"HideMainWindow", g_app.config.hide_main_window, tmpPath);
+    ok = ok && WritePrivateProfileBoolW(CONFIG_SECTION_NAME, L"ShowTrayIcon", g_app.config.show_tray_icon, tmpPath);
+
+    if (!ok || WritePrivateProfileStringW(NULL, NULL, NULL, tmpPath) == 0) {
+        DeleteFileW(tmpPath);
+        return FALSE;
+    }
+    if (!MoveFileExW(tmpPath, configPath, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        DeleteFileW(tmpPath);
         return FALSE;
     }
     return TRUE;
