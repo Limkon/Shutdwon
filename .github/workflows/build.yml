@@ -70,8 +70,9 @@ jobs:
               $name = $line -replace '^FAIL:\s*', ''
               Write-Host "::error title=selftest: $name::$name"
             }
-            $failed = $failLines -join '; '
-            throw "selftest failed: $failed"
+            $failed = ($failLines | ForEach-Object { $_ -replace '^FAIL:\s*', '' }) -join ' / '
+            # throw 的消息会出现在任务失败说明里，这是当前环境唯一稳定可见的通道
+            throw "[SELFTEST] $failed"
           }
           $passed = [regex]::Match($report, '(\d+) passed').Groups[1].Value
           Write-Host "selftest assertions passed: $passed"
