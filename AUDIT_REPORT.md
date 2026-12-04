@@ -638,3 +638,41 @@ if (g_app.config.hide_main_window && !g_app.config.show_tray_icon) {
 - 冒烟测试新增 4 项断言：禁止把托盘选项回写为勾选、冲突须以清除 `hide_main_window` 解决、
   两个复选框点击需触发即时联动、勾选状态须经单一 helper 同步
 - PR #1 CI：**success**
+
+---
+
+## 17. 1.4.0 唤出热键可配置（2026-12-04）
+
+### 17.1 变更
+
+热键此前硬编码为 `Ctrl+Alt+Q`（`RegisterHotKey(hWnd, ID, MOD_CONTROL|MOD_ALT, 'Q')`），
+不可修改、不可关闭。1.4.0 抽出 `src/hotkey.c` 并加入界面配置。
+
+### 17.2 设计要点
+
+| 问题 | 处理 |
+|---|---|
+| 组合冲突 | `RegisterHotKey` 失败时**回滚到上一组可用组合**，绝不把不可用的组合写进配置 |
+| 长按连发 | 注册时附加 `MOD_NOREPEAT` |
+| 吞掉普通按键 | 拒绝无修饰键的组合（`mods == 0`），并在界面提示原因 |
+| 启动即失败 | 不弹模态框打断开机，改为 `PostMessage` 延后提示，且**不擅自修改用户配置** |
+| 按键可读性 | 字母/数字直出；`F1`–`F24`、小键盘特判；其余走 `GetKeyNameTextW`（含扩展键位标记） |
+| 资源泄漏 | 每次重注册前先注销旧热键，避免改组合后两个都生效 |
+| 录制态干扰 | 录制中拦截 `WM_KEYDOWN`/`WM_SYSKEYDOWN` 并 `return 0`，`Esc` 退出录制 |
+
+### 17.3 配置项
+
+```ini
+EnableHotkey=true
+HotkeyModifiers=3     ; MOD_ALT=1, MOD_CONTROL=2, MOD_SHIFT=4, MOD_WIN=8
+HotkeyVk=81           ; 'Q'
+```
+
+`ClampConfig` 对两者做范围校验：修饰键掩码只保留合法位，为 0 时回落默认；
+`vk` 为 0 或 > 0xFF 时回落 `'Q'`。
+
+### 17.4 验证
+
+- PR #1 CI（MSVC 编译 + 产物资源验证 + 冒烟测试）：**success**，一次编译通过
+- 冒烟测试新增 9 项断言：注册/注销、`MOD_NOREPEAT`、拒绝无修饰键、
+  读取实时修饰键状态、失败回滚、配置持久化、gui.c 中无硬编码注册、窗口创建时按配置注册
