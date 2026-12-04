@@ -19,7 +19,7 @@ jobs:
       PFX_PASSWORD: ${{ secrets.WINDOWS_CERT_PFX_PASSWORD }}
 
     steps:
-    - uses: actions/checkout@v5
+    - uses: actions/checkout@v6
 
     - name: Configure CMake
       run: cmake -B build -S . -DCMAKE_BUILD_TYPE=Release
