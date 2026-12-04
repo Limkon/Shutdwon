@@ -25,8 +25,8 @@ static BOOL WritePrivateProfileIntW(LPCWSTR lpAppName, LPCWSTR lpKeyName, int iV
     return WritePrivateProfileStringW(lpAppName, lpKeyName, szValue, lpFileName);
 }
 
-static void WritePrivateProfileStrW(LPCWSTR lpAppName, LPCWSTR lpKeyName, LPCWSTR lpValue, LPCWSTR lpFileName) {
-    WritePrivateProfileStringW(lpAppName, lpKeyName, lpValue, lpFileName);
+static BOOL WritePrivateProfileStrW(LPCWSTR lpAppName, LPCWSTR lpKeyName, LPCWSTR lpValue, LPCWSTR lpFileName) {
+    return WritePrivateProfileStringW(lpAppName, lpKeyName, lpValue, lpFileName);
 }
 
 static void ReadPrivateProfileStrW(LPCWSTR lpAppName, LPCWSTR lpKeyName, LPCWSTR lpDefault,

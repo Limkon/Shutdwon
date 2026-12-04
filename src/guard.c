@@ -1,4 +1,5 @@
 #include "../include/guard.h"
+#include <tlhelp32.h>   // PROCESSENTRY32W / CreateToolhelp32Snapshot
 
 // --- 电池状态 ---
 // 返回值: TRUE 表示正在使用电池（非交流供电）

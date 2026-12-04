@@ -158,6 +158,9 @@ static void ShowTrayContextMenu() {
     DestroyMenu(hMenu);
 }
 
+// 状态栏刷新（定义在下方；此处前置声明，供 RunActionManually / ApplyConfigToGUI 调用）
+static void UpdateStatusText(void);
+
 // 动作 -> 本地化名称（供状态栏与下拉框使用）
 static void LoadAppActionName(int action, WCHAR* buf, int cch) {
     static const int kActionIds[ACT_MAX + 1] = {
@@ -226,7 +229,7 @@ static void FormatMinutesToHMS(long total_minutes, WCHAR* buf, size_t cch) {
     }
 }
 
-static void UpdateStatusText() {
+static void UpdateStatusText(void) {
     if (!g_app.hMainWindow) return;
 
     WCHAR timed_part[128];
