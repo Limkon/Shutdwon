@@ -11,6 +11,14 @@ Usage: python tests/verify_resources.py build/Release/ShutdownTray.exe
 import os
 import sys
 
+# Windows 控制台/管道默认用 ANSI 代码页（cp1252/cp936），直接 print 中文会抛
+# UnicodeEncodeError，导致脚本崩溃且看不到任何断言结果。强制 UTF-8 输出。
+try:
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+except (AttributeError, ValueError):
+    pass
+
 # 必须真实出现在二进制里的字符串（UTF-16LE 存储）
 EXPECTED = [
     "定时闲置关机助手",
@@ -48,8 +56,12 @@ def main():
     ok = True
 
     for text in EXPECTED:
-        ok &= check(text.encode("utf-16-le") in data,
-                    f"exe contains UTF-16LE '{text}'")
+        needle = text.encode("utf-16-le")
+        present = needle in data
+        if not present:
+            # 附上该字符串应有的字节序列，便于比对产物里到底存了什么
+            print(f"  expected bytes: {needle[:16].hex()}")
+        ok &= check(present, f"exe contains UTF-16LE '{text}'")
 
     for marker in MOJIBAKE_MARKERS:
         ok &= check(marker.encode("utf-16-le") not in data,
