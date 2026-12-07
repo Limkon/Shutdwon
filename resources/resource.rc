@@ -15,7 +15,7 @@ IDI_APPICON ICON "app.ico"
 STRINGTABLE
 BEGIN
     IDS_APP_TITLE               "定时闲置关机助手"
-    IDS_APP_VERSION             "定时闲置关机助手 v1.5.2"
+    IDS_APP_VERSION             "定时闲置关机助手 v1.5.3"
     IDS_TRAY_SHOW_MAIN          "显示主界面"
     IDS_TRAY_SHUTDOWN_NOW       "立即执行"
     IDS_TRAY_CANCEL             "取消倒计时"
@@ -41,7 +41,7 @@ BEGIN
     IDS_BTN_SAVE                "保存设置"
     IDS_BTN_HIDE                "隐藏后台"
     IDS_STATUS_READY            "状态：就绪"
-    IDS_MSG_HIDE_TRAY_CONFLICT  "“显示托盘图标”与“启动时隐藏界面”不能同时关闭，否则程序将失去所有入口。\n已自动取消“启动时隐藏界面”，主窗口将在启动时显示。"
+    IDS_MSG_HIDE_TRAY_CONFLICT  "“启动时隐藏界面”已取消：当前没有托盘图标，显示/隐藏热键也未启用。\n否则程序启动后既看不到窗口、也点不到托盘，将失去所有入口。\n主窗口将在启动时显示。"
     IDS_TITLE_HINT              "提示"
     IDS_FMT_SAVE_FAIL           "保存配置失败，错误码：%lu\n请检查磁盘空间与文件权限。"
     IDS_TITLE_SAVE_FAIL         "保存失败"
@@ -119,6 +119,7 @@ BEGIN
     IDS_HOTKEY_DISABLED         "未启用"
     IDS_LABEL_LOG               "记录运行日志:"
     IDS_MSG_LOG_DISABLED        "日志记录已关闭。\n\n如需排障，请在主界面勾选“记录运行日志”并保存设置，之后会生成 log.txt。"
+    IDS_MSG_HIDE_NEEDS_TRAY     "“启动时隐藏界面”需要一个能唤回程序的入口。\n\n请先勾选“显示托盘图标”，或启用显示/隐藏热键，再勾选此项。\n否则程序启动后既看不到窗口、也点不到托盘，就再也找不回来了。"
     IDS_FMT_HOTKEY_REGISTER_FAIL "热键 %ls 注册失败，可能已被其他程序占用。\n可在设置里换一个组合，或关闭热键。"
     IDS_TITLE_HOTKEY            "热键"
     IDS_MSG_HOTKEY_NEED_MODIFIER "热键必须包含至少一个修饰键（Ctrl / Alt / Shift / Win）。"
@@ -126,8 +127,8 @@ END
 
 // --- 版本信息 ---
 VS_VERSION_INFO VERSIONINFO
-FILEVERSION     1,5,2,0
-PRODUCTVERSION  1,5,2,0
+FILEVERSION     1,5,3,0
+PRODUCTVERSION  1,5,3,0
 FILEFLAGSMASK   0x3fL
 FILEFLAGS       0x0L
 FILEOS          VOS_NT_WINDOWS32
@@ -140,11 +141,11 @@ BEGIN
         BEGIN
             VALUE "CompanyName",      "MyCompany"
             VALUE "FileDescription",  "定时闲置关机助手"
-            VALUE "FileVersion",      "1.5.2.0"
+            VALUE "FileVersion",      "1.5.3.0"
             VALUE "InternalName",     "ShutdownTray"
             VALUE "OriginalFilename", "ShutdownTray.exe"
             VALUE "ProductName",      "Shutdown Assistant"
-            VALUE "ProductVersion",   "1.5.2.0"
+            VALUE "ProductVersion",   "1.5.3.0"
         END
     END
     BLOCK "VarFileInfo"

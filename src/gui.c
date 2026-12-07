@@ -246,6 +246,13 @@ static void RefreshHotkeyControls(void) {
 
 // 把“显示托盘图标 / 启动时隐藏界面”的当前配置值回写到勾选框。
 // 只做显示同步，不读取控件、不触发保存，避免与用户操作互相覆盖。
+// “启动时隐藏界面”是否还留有别的入口：托盘图标，或已注册成功的显示/隐藏热键。
+// 判断必须包含热键——只认托盘会把“热键能唤出”的用户挡在门外。
+static BOOL HasAlternativeEntryAfterHiding(void) {
+    if (g_app.config.show_tray_icon) return TRUE;
+    return g_app.config.enable_hotkey && g_app.hotkey_registered;
+}
+
 static void SyncTrayAndHideCheckboxes(void) {
     if (!g_app.hMainWindow) return;
     SendMessage(GetDlgItem(g_app.hMainWindow, IDC_CHK_SHOW_TRAY_ICON), BM_SETCHECK,
@@ -770,7 +777,8 @@ LRESULT CALLBACK MainWindowProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
                     // 防止“隐藏界面 + 无托盘”导致程序失去所有入口。
                     // 处理方式：尊重用户取消托盘的意图，改为自动关闭“启动时隐藏界面”，
                     // 让主窗口保持可见；而不是把托盘勾选强行改回勾选状态。
-                    if (g_app.config.hide_main_window && !g_app.config.show_tray_icon) {
+                    // 判断“隐藏后是否还有入口”要连热键一起看：只认托盘是不对的。
+                    if (g_app.config.hide_main_window && !HasAlternativeEntryAfterHiding()) {
                         ShowResMessage(hWnd, IDS_MSG_HIDE_TRAY_CONFLICT, IDS_TITLE_HINT, MB_OK | MB_ICONWARNING | MB_TOPMOST);
                         g_app.config.hide_main_window = FALSE;
                         SyncTrayAndHideCheckboxes();
@@ -820,6 +828,13 @@ LRESULT CALLBACK MainWindowProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
                     if (!ApplyHotkeyFromConfig(hWnd)) {
                         ShowHotkeyRegisterFailure(hWnd);
                     }
+                    // 兜底：保存时（或注册失败后）若已无任何入口，“启动时隐藏界面”必须让位。
+                    // 否则下次启动会既看不到窗口、又点不到托盘，程序直接“消失”。
+                    if (g_app.config.hide_main_window && !HasAlternativeEntryAfterHiding()) {
+                        g_app.config.hide_main_window = FALSE;
+                        SyncTrayAndHideCheckboxes();
+                        SaveConfig(g_app.config_file_path);
+                    }
                     RefreshHotkeyControls();
                     UpdateStatusText();
 
@@ -840,15 +855,36 @@ LRESULT CALLBACK MainWindowProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
                     break;
                 case IDC_CHK_SHOW_TRAY_ICON:
                 case IDC_CHK_HIDE_MAIN_WINDOW: {
-                    // 两者至少要保留一个入口。用户取消其中任意一个时，
-                    // 立即把另一个也取消掉，让联动结果当场可见，
-                    // 而不是等点“保存设置”才被弹框纠正。
+                    // 至少要保留一个入口，但**只拦“会让入口全部消失”的情况**。
+                    //
+                    // 以前这里不分方向：只要“托盘未勾选 且 隐藏已勾选”就把隐藏改回未勾选。
+                    // 而 BS_AUTOCHECKBOX 在 BN_CLICKED 之前就已经把用户刚勾上的状态写好了，
+                    // 于是“托盘不勾选”时用户点“启动时隐藏界面”——刚勾上就被这条规则改回去，
+                    // 看起来就是“这个框点了没反应、根本勾不上”。
+                    //
+                    // 正确语义：取消托盘时联动取消隐藏（保证仍有托盘入口）；
+                    // 反过来在无托盘的情况下想勾隐藏，则明确告诉用户为什么不行。
                     BOOL trayOn = (SendMessage(GetDlgItem(hWnd, IDC_CHK_SHOW_TRAY_ICON), BM_GETCHECK, 0, 0) == BST_CHECKED);
                     BOOL hideOn = (SendMessage(GetDlgItem(hWnd, IDC_CHK_HIDE_MAIN_WINDOW), BM_GETCHECK, 0, 0) == BST_CHECKED);
+                    if (trayOn || !hideOn) {
+                        break;   // 合法组合（含“无托盘但想隐藏”的反向操作），无需干预
+                    }
 
-                    if (!trayOn && hideOn) {
-                        // 取消托盘 -> 同时取消“启动时隐藏界面”，主窗口保持可见
-                        SendMessage(GetDlgItem(hWnd, IDC_CHK_HIDE_MAIN_WINDOW), BM_SETCHECK, BST_UNCHECKED, 0);
+                    if (wmId == IDC_CHK_SHOW_TRAY_ICON) {
+                        // 用户刚取消了托盘。若热键仍然可用，隐藏启动依然能被唤出，放行；
+                        // 否则连带取消“启动时隐藏界面”，保证主窗口可见。
+                        if (!(g_app.config.enable_hotkey && g_app.hotkey_registered)) {
+                            SendMessage(GetDlgItem(hWnd, IDC_CHK_HIDE_MAIN_WINDOW), BM_SETCHECK, BST_UNCHECKED, 0);
+                        }
+                    } else {
+                        // 用户在没有托盘的情况下想勾“启动时隐藏界面”。
+                        // 只要热键已注册成功，这就是安全组合，直接放行——
+                        // 以前这里无条件改回未勾选，导致“托盘不勾选时这个框根本勾不上”。
+                        if (!(g_app.config.enable_hotkey && g_app.hotkey_registered)) {
+                            SendMessage(GetDlgItem(hWnd, IDC_CHK_HIDE_MAIN_WINDOW), BM_SETCHECK, BST_UNCHECKED, 0);
+                            ShowResMessage(hWnd, IDS_MSG_HIDE_NEEDS_TRAY, IDS_TITLE_HINT,
+                                           MB_OK | MB_ICONINFORMATION | MB_TOPMOST);
+                        }
                     }
                     break;
                 }

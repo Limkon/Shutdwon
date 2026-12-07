@@ -209,6 +209,18 @@ def main():
     ok &= check("SendIpcCommand(IPC_CMD_SHOW)" in sources["src/ipc.c"],
                 "double-click with no switch forwards a show command")
 
+    # --- 托盘/隐藏界面联动（v1.5.3）---
+    ok &= check("wmId == IDC_CHK_SHOW_TRAY_ICON" in gui,
+                "tray-hide conflict is directional (only blocks losing the last entry)")
+    ok &= check("HasAlternativeEntryAfterHiding" in gui,
+                "hide-at-startup decision counts the hotkey as a valid entry")
+    ok &= check("g_app.hotkey_registered" in gui.split("HasAlternativeEntryAfterHiding")[1][:300],
+                "hotkey registration state is part of the entry check")
+    ok &= check(gui.count("HasAlternativeEntryAfterHiding()") >= 2,
+                "entry check used both on save and on the post-save fallback")
+    ok &= check("IDS_MSG_HIDE_NEEDS_TRAY" in gui and "IDS_MSG_HIDE_NEEDS_TRAY" in resource_rc,
+                "user is told why the hide box cannot be checked")
+
     # --- 日志开关（v1.5.1）---
     cfg = sources["src/config.c"]
     ok &= check("enable_log" in cfg and "EnableLog" in cfg, "log switch persisted in config")

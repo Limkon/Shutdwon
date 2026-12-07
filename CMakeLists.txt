@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.10)
-project(ShutdownAssistant VERSION 1.5.2 LANGUAGES C)
+project(ShutdownAssistant VERSION 1.5.3 LANGUAGES C)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)

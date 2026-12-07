@@ -82,6 +82,7 @@
 #define IDS_MSG_MINIMIZED_NO_HOTKEY 1109
 #define IDS_LABEL_LOG               1110
 #define IDS_MSG_LOG_DISABLED        1111
+#define IDS_MSG_HIDE_NEEDS_TRAY     1112
 #define IDS_MSG_UNHANDLED           1035
 #define IDS_TITLE_ERROR             1036
 #define IDS_HELP_TEXT               1037
